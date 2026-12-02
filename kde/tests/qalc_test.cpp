@@ -613,6 +613,108 @@ static void runSuite(QalcBridge &bridge) {
               QString("%1 (%2)").arg(r.result, QString::number(r.numericValue)), "USD 125");
     }
     {
+        // Arithmetic after a conversion applies to the converted amount; a plain
+        // number counts in the target currency (2100 EUR = 10,500 AED at fixture rates).
+        struct Case { const char *expr; const char *text; double value; };
+        const Case cases[] = {
+            {"2100 EUR to AED +150",      "AED 10,650", 10650.0},
+            {"2100 EUR to AED - 150 USD", "AED 9,900",  9900.0},
+            {"2100 EUR to AED * 2",       "AED 21,000", 21000.0},
+            {"2100 EUR to AED + 10%",     "AED 11,550", 11550.0},
+            {"(2100 EUR to AED) + 150",   "AED 10,650", 10650.0},
+        };
+        for (const Case &c : cases) {
+            auto r = eval(c.expr);
+            check(qPrintable(QStringLiteral("conversion then arithmetic: %1").arg(c.expr)),
+                  r.ok && r.result == c.text && r.hasNumericValue
+                      && qAbs(r.numericValue - c.value) < 1e-6 && r.totalKey == "AED",
+                  QString("%1 (%2, %3)").arg(r.result, QString::number(r.numericValue), r.totalKey), c.text);
+        }
+    }
+    {
+        // The same for units and temperatures: the tail applies to the converted amount.
+        struct Case { const char *expr; const char *text; double value; const char *key; };
+        const Case cases[] = {
+            {"1 km to m + 5",        "1,005 m",  1005.0, "M"},
+            {"1 km to m * 2",        "2,000 m",  2000.0, "M"},
+            {"1 km to m + 10%",      "1,100 m",  1100.0, "M"},
+            {"(1 km to m) + 5",      "1,005 m",  1005.0, "M"},
+            {"60 km/h to m/s + 1",   "18 m/s",   17.6666666667, nullptr},
+            {"-40 C to F * 2",       "-80 °F",   -80.0,  nullptr},
+        };
+        for (const Case &c : cases) {
+            auto r = eval(c.expr);
+            check(qPrintable(QStringLiteral("unit conversion then arithmetic: %1").arg(c.expr)),
+                  r.ok && r.result == QString::fromUtf8(c.text) && r.hasNumericValue
+                      && (c.key ? r.totalKey == c.key && qAbs(r.numericValue - c.value) < 1e-6 : true),
+                  QString("%1 (%2, %3)").arg(r.result, QString::number(r.numericValue), r.totalKey), c.text);
+        }
+        // Compound tails, other currencies and variables in the tail, precision.
+        struct Money { const char *expr; const char *text; double value; const char *key; };
+        const Money money[] = {
+            {"100 USD to EUR * 2 + 5",              "EUR 165", 165.0,  "EUR"},
+            {"100 USD to EUR + 5 * 2",              "EUR 90",  90.0,   "EUR"},
+            {"100 USD to EUR * -2",                 "EUR -160", -160.0, "EUR"},
+            {"100 USD to EUR - (5 USD)",            "EUR 76",  76.0,   "EUR"},
+            {"100 USD to EUR + 5 to AED",           "AED 425", 425.0,  "AED"},
+            {"0.0123456 JPY to BTC * 1000000000",   "BTC 2",   2.47,   "BTC"},
+        };
+        for (const Money &c : money) {
+            auto r = eval(c.expr);
+            check(qPrintable(QStringLiteral("currency conversion then arithmetic: %1").arg(c.expr)),
+                  r.ok && r.result == c.text && r.hasNumericValue
+                      && qAbs(r.numericValue - c.value) < 0.5 && r.totalKey == c.key,
+                  QString("%1 (%2, %3)").arg(r.result, QString::number(r.numericValue), r.totalKey), c.text);
+        }
+        {
+            // A converted amount assigned with "*" keeps its currency for later lines.
+            auto r = bridge.evaluateDocument("B = 100 USD to EUR * 2\nB to AED\nB + 1 USD");
+            check("assignment of conversion * n keeps the currency",
+                  r.size() == 3 && r[0].result == "EUR 160" && r[1].result == "AED 800" && r[2].result == "USD 201",
+                  r.size() == 3 ? r[0].result + " | " + r[1].result + " | " + r[2].result : QString(),
+                  "EUR 160 | AED 800 | USD 201");
+        }
+        {
+            auto r = bridge.evaluateDocument("rate = 1.5\n1 km to m * rate\n100 USD to EUR * rate");
+            check("conversion then arithmetic with a variable in the tail",
+                  r.size() == 3 && r[1].result == "1,500 m" && r[2].result == "EUR 120",
+                  r.size() == 3 ? r[1].result + " | " + r[2].result : QString(), "1,500 m | EUR 120");
+        }
+        {
+            // Units with an offset must not be scaled as a ratio; an incompatible unit stays untouched.
+            auto named = eval("20 celsius to fahrenheit + 5");
+            check("named temperature units: tail applies to the converted degrees",
+                  named.ok && named.hasNumericValue && qAbs(named.numericValue - 73.0) < 1e-6,
+                  named.result, "73 oF");
+            auto spaced = eval("1 km to m*2 + 5");
+            check("'*2' written without spaces is arithmetic, not part of the unit",
+                  spaced.ok && spaced.result == "2,005 m", spaced.result, "2,005 m");
+            auto chained = eval("1 km to m + 5 to cm");
+            check("a final conversion applies to the whole line",
+                  chained.ok && chained.result == "100,500 cm", chained.result, "100,500 cm");
+            auto exact = eval("1/3 km to m * 3");
+            check("unit arithmetic stays exact", exact.ok && exact.result == "1,000 m", exact.result, "1,000 m");
+        }
+        {
+            auto sum = eval("100 USD to EUR + 1 USD to EUR + 1 USD to EUR + 1 USD to EUR");
+            check("several conversions to the same currency add up",
+                  sum.ok && sum.result == "EUR 82" && qAbs(sum.numericValue - 82.4) < 0.5, sum.result, "EUR 82");
+            // A typo in the tail must not produce a confident number.
+            auto typo = eval("100 USD to EUR + 5 5");
+            check("malformed tail is not evaluated as a number",
+                  typo.result != "EUR 135" && typo.result != "EUR 85", typo.result, "not EUR 135");
+            auto names = bridge.evaluateDocument("tax = 10 EUR\ntax rate = 2\n100 USD to EUR + tax * tax rate");
+            check("currency variable that prefixes a multi-word variable",
+                  names.size() == 3 && names[2].result == "EUR 100",
+                  names.size() == 3 ? names[2].result : QString(), "EUR 100");
+        }
+        auto untouched = eval("60 km/h to m/s");
+        check("unit conversion with '/' in the target is not split",
+              untouched.ok && untouched.result == "17 m/s", untouched.result, "17 m/s");
+        auto frozen = eval("-300 K to C + 1");
+        check("temperature below absolute zero stays an error with a tail", !frozen.ok, frozen.result, "error");
+    }
+    {
         // No conversion word, libqalculate prints the currency itself: the row must
         // still expose its value and be keyed by the printed currency (Total footer).
         auto r = eval("USD 100 + 2%");

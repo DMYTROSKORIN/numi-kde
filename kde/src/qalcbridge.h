@@ -69,7 +69,8 @@ private slots:
 
 private:
     QString convertCurrencyExpression(const QString &expression, bool *converted) const;
-    bool tryEvaluateCurrencyExpr(const QString &expr, QString *outResult, QString *outCurrency) const;
+    bool tryEvaluateCurrencyExpr(const QString &expr, QString *outResult, QString *outCurrency,
+                                 double *outValue = nullptr) const;
     double usdRateForSymbol(const QString &symbol, bool *ok) const;
     bool hasUsdRateForSymbol(const QString &symbol) const;
     bool updateUsdAliasUnit(const QString &name, double usdPerUnit, Unit *usd);
