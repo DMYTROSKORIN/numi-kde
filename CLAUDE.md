@@ -144,6 +144,11 @@ everything after `to` as the target unit, so the helpers defined before the per-
 the tail to the converted amount — `tryCurrencyConversionThenMath` (our rate tables), `convertThenContinue` (units,
 one exact libqalculate expression), the temperature block. Helper evaluations use `kHelperTimeoutMs` (700 ms) so a
 line stays below the GUI watchdog; `numericTail` rejects malformed tails instead of letting libqalculate guess.
+Conversions inside a line (`2 * (3 km to m) + 1`, `2 * (100 USD to EUR) + 1`) go through `tryCurrencyBracketMath`
+and `resolveBracketedConversions`; `adoptPlainNumbers` counts plain numbers in the target unit on the MathStructure.
+`tryTemperatureExpression` (single-letter C/F/K) and `tryBaseConversion` (`255 to hex`) serve both plain lines and
+the right side of an assignment. A user variable named like a unit (`h`, `bin`) shadows it — keep such names out of
+golden documents.
 
 Number formatting (`smartFormat`): half-away-from-zero rounding; scientific notation for ≥ 1e15 and for non-zero
 values that would show as 0 at the chosen precision (never at 0 decimals); complex results printed by libqalculate.

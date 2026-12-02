@@ -10,7 +10,7 @@
 
 ### Added
 
-- **Number bases.** `255 to hex` → `0xFF`, `10 in bin` → `0b1010`, `8 as oct` → `0o10`, for whole numbers, also with arithmetic after it (`255 to hex + 1` → `0x100`). Before, these lines showed an error.
+- **Number bases.** `255 to hex` → `0xFF`, `10 in bin` → `0b1010`, `8 as oct` → `0o10`, for whole numbers, also with arithmetic after it (`255 to hex + 1` → `0x100`) and in an assignment (`mask = 255 to hex`). Before, these lines showed an error. A variable of your own called `bin`, `hex` or `oct` keeps its meaning.
 
 ## 0.1.89 - 2026-12-02
 

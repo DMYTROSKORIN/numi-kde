@@ -728,6 +728,19 @@ static void runSuite(QalcBridge &bridge) {
                 check(qPrintable(QStringLiteral("conversion inside a line: %1").arg(c.expr)),
                       r.ok && r.result == c.text, r.result, c.text);
             }
+            auto ratio = eval("(1 km to m) / (2 km to m) + 1");
+            check("a ratio of two converted quantities stays a plain number",
+                  ratio.ok && ratio.result == "2" && qAbs(ratio.numericValue - 1.5) < 1e-9, ratio.result, "2 (1.5)");
+            auto assigned = bridge.evaluateDocument("h = 255 to hex\nh + 1\nbin = 3\n5 + bin");
+            check("number base on the right side of an assignment; a variable named bin keeps working",
+                  assigned.size() == 4 && assigned[0].result == "0xFF" && assigned[1].result == "256"
+                      && assigned[3].result == "8",
+                  assigned.size() == 4 ? assigned[0].result + " | " + assigned[1].result + " | " + assigned[3].result : QString(),
+                  "0xFF | 256 | 8");
+            auto negative = eval("-90 min to h");
+            check("negative mixed-unit display exposes the real value",
+                  negative.ok && negative.hasNumericValue && qAbs(negative.numericValue + 1.5) < 1e-9,
+                  QString("%1 (%2)").arg(negative.result, QString::number(negative.numericValue)), "-1 h - 30 min (-1.5)");
             auto typo = eval("1 km to m + 5 5");
             check("malformed unit tail is not evaluated as a number", typo.result != "1,055 m", typo.result, "not 1,055 m");
         }

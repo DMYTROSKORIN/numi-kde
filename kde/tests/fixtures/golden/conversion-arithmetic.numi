@@ -95,3 +95,10 @@ z = -300 K to C
 10 in bin
 8 as oct
 -255 to hex
+(1 km to m) / (2 km to m)
+(1 km to m) / (2 km to m) + 1
+(1 km to m) + (2 km to cm) + 5
+(1 km to m)^2
+mask = 255 to hex
+mask + 1
+-90 min to h
