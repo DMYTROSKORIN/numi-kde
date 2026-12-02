@@ -46,6 +46,10 @@ jobs:
     runs-on: ubuntu-latest
     container:
       image: fedora:44
+      # TSAN re-executes itself with ASLR disabled when the runner's address
+      # space layout is incompatible; Docker's default seccomp profile blocks
+      # that personality() call ("unable to disable ASLR").
+      options: --security-opt seccomp=unconfined
 
     steps:
       - name: Install build dependencies
