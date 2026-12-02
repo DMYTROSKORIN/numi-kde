@@ -70,3 +70,35 @@ rate = 1.5
 (100 USD to EUR) + (10 USD to EUR) + 5
 tax rate = 2
 100 USD to EUR + tax * tax rate
+2 * (3 km to m) + 1
+(1 km to m) + (2 km to m)
+(1 km to m) * 2 + (3 km to m)
+(1 km to m) + (2 km to m) to cm
+5 + (1 km to m)
+(2 m to cm) * (3 m to cm)
+1 km to m + 1 km to m + 5
+1 km to m + 5 cm + 3
+1 km to m + 1/3 + 5 cm
+1 km to m + 0x10
+2 in to cm - 1 in to cm
+2 * (100 USD to EUR) + 1
+5 + (100 USD to EUR) + (10 GBP to EUR)
+2 * (100 USD to EUR) + 1 to AED
+k = 2 * (100 USD to EUR) + 1
+k to AED
+c = 100 F to C
+c + 1
+t = 100 F to C + 5
+z = -300 K to C
+255 to hex
+255 to hex + 1
+10 in bin
+8 as oct
+-255 to hex
+(1 km to m) / (2 km to m)
+(1 km to m) / (2 km to m) + 1
+(1 km to m) + (2 km to cm) + 5
+(1 km to m)^2
+mask = 255 to hex
+mask + 1
+-90 min to h

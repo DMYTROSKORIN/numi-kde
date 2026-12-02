@@ -44,6 +44,11 @@
     <color type="primary" scheme_preference="dark">#22242a</color>
   </branding>
   <releases>
+    <release version="0.1.90" date="2026-12-02">
+      <description>
+        <p>Conversions work inside a line ("2 * (3 km to m) + 1"), temperatures can be assigned to variables ("c = 100 F to C"), and "255 to hex" shows 0xFF.</p>
+      </description>
+    </release>
     <release version="0.1.89" date="2026-12-02">
       <description>
         <p>Arithmetic after a conversion is applied to the converted amount: "2100 EUR to AED +150" adds 150 AED, "1 km to m + 5" gives 1,005 m.</p>

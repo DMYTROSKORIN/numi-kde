@@ -701,11 +701,13 @@ static bool tryDateArithmetic(const QString &trimmed, QString *result)
 static bool parseDisplayNumber(const QString &text, double *value)
 {
     static QRegularExpression firstNumber(
-        "([+-]?(?:\\d{1,3}(?:[\\s.,'’]\\d{3})+|\\d+)(?:[.,]\\d+)?|[+-]?[.,]\\d+)");
+        "([+-]?(?:\\d{1,3}(?:[\\s.,'’]\\d{3})+|\\d+)(?:[.,]\\d+)?|[+-]?[.,]\\d+)(?:[eE]([+-]?\\d+))?");
 
     const auto match = firstNumber.match(text);
     if (!match.hasMatch())
         return false;
+    // Scientific notation as printed by smartFormat and libqalculate ("4e-3", "2.47E-9").
+    const double scale = match.captured(2).isEmpty() ? 1.0 : std::pow(10.0, match.captured(2).toInt());
 
     QString number = match.captured(1);
     QLocale locale;
@@ -732,7 +734,7 @@ static bool parseDisplayNumber(const QString &text, double *value)
 
     if (!ok)
         return false;
-    *value = parsed;
+    *value = parsed * scale;
     return true;
 }
 
@@ -1323,7 +1325,7 @@ QList<LineResult> QalcBridge::evaluateDocument(const QString &source,
         static QRegularExpression identifierRx(R"([\p{L}_][\p{L}\d_]*)",
                                                QRegularExpression::UseUnicodePropertiesOption);
         static QRegularExpression plainRx(R"(^[\d\s.,+\-*/^%()]*$)");
-        probe.remove(hexRx);
+        probe.replace(hexRx, QStringLiteral("0"));
         probe.remove(exponentRx);
         auto it = identifierRx.globalMatch(probe);
         while (it.hasNext()) {
@@ -1350,47 +1352,19 @@ QList<LineResult> QalcBridge::evaluateDocument(const QString &source,
         return true;
     };
 
-    // Currency conversion followed by arithmetic the sum evaluator does not cover:
-    // "2100 EUR to AED * 2", "... + 10%", "... * 2 + 5", "(2100 EUR to AED) + 150",
-    // "... - tax * 2", with an optional final "to CURR". Amounts and variables of
-    // other currencies in the tail are converted to the target currency first.
-    // On failure `rewritten`, when set, receives "amount CURR tail" for the
-    // ordinary evaluators (tails with brackets around currency terms and the like).
-    auto tryCurrencyConversionThenMath = [&](const QString &text, QString *outResult,
-                                             QString *outCurrency, QString *rewritten) -> bool {
-        static QRegularExpression bracketedRx(
-            R"(^\(\s*([^()]+?\s+(?:to|in)\s+[A-Za-z]{2,5})\s*\)\s*([-+*/].+)$)",
-            QRegularExpression::CaseInsensitiveOption);
-        static QRegularExpression plainRx(
-            R"(^(.+?\s+(?:to|in)\s+[A-Za-z]{2,5})\s*([-+*/].+)$)",
-            QRegularExpression::CaseInsensitiveOption);
-        const QString trimmedText = text.trimmed();
-        if (trimmedText.size() > kMaxConversionMathLength)
-            return false;
-        auto m = bracketedRx.match(trimmedText);
-        if (!m.hasMatch())
-            m = plainRx.match(trimmedText);
-        if (!m.hasMatch())
-            return false;
-
-        QString ignoredText, currency;
-        double amount = 0.0;
-        if (!tryEvaluateCurrencyExpr(m.captured(1), &ignoredText, &currency, &amount) || currency.isEmpty())
-            return false;
+    // Arithmetic on money in one currency: `expression` holds numbers that are
+    // already amounts of `currency`, and may hold amounts and variables of other
+    // currencies (converted here), plain numbers and variables, and a final
+    // "to CURR". Fails when anything else is left ("5 min", a typo).
+    auto currencyArithmetic = [&](const QString &expression, const QString &currency,
+                                  QString *outResult, QString *outCurrency) -> bool {
         bool rateOk = false;
         const double currencyRate = usdRateForSymbol(currency, &rateOk);
-        if (!rateOk || currencyRate <= 0.0 || !tailStartsWithOperand(m.captured(2)))
+        if (!rateOk || currencyRate <= 0.0)
             return false;
 
-        const QString originalTail = m.captured(2);
-        const QString amountText = QString::number(amount, 'g', 17);
-        // "amount CURR", not "CURR amount": the latter is misread by libqalculate
-        // next to a currency outside our rate tables ("EUR 80 + 5 PLN").
-        if (rewritten && amount >= 0.0)
-            *rewritten = amountText + QLatin1Char(' ') + currency + QLatin1Char(' ') + originalTail;
-
         // Optional final conversion: "100 USD to EUR + 5 to GBP".
-        QString tail = originalTail;
+        QString tail = expression;
         QString finalCurrency = currency;
         static QRegularExpression finalConversionRx(
             R"(\s+(?:to|in)\s+([A-Za-z]{2,5})\s*$)", QRegularExpression::CaseInsensitiveOption);
@@ -1466,8 +1440,8 @@ QList<LineResult> QalcBridge::evaluateDocument(const QString &source,
             return literalAmount(match.captured(2), match.captured(1), literal);
         });
 
-        // Every amount in the tail is in the target currency now, so a further
-        // "to <target>" inside it changes nothing ("100 USD to EUR + 1 USD to EUR + 5").
+        // Every amount is in the target currency now, so a further "to <target>"
+        // changes nothing ("100 USD to EUR + 1 USD to EUR + 5").
         static QRegularExpression innerConversionRx(
             R"(\s+(?:to|in)\s+([A-Za-z]{2,5})(?![\p{L}\d_]))",
             QRegularExpression::CaseInsensitiveOption | QRegularExpression::UseUnicodePropertiesOption);
@@ -1476,10 +1450,9 @@ QList<LineResult> QalcBridge::evaluateDocument(const QString &source,
             return match.captured(1).toUpper() == currency;
         });
 
-        QString plainTail;
+        QString plain;
         double total = 0.0;
-        if (!numericTail(tail, &plainTail)
-                || !numberOf(QStringLiteral("(%1) %2").arg(amountText, plainTail), &total))
+        if (!numericTail(tail, &plain) || !numberOf(plain, &total))
             return false;
 
         if (finalCurrency != currency) {
@@ -1494,14 +1467,196 @@ QList<LineResult> QalcBridge::evaluateDocument(const QString &source,
         return true;
     };
 
+    // Currency conversion followed by arithmetic the sum evaluator does not cover:
+    // "2100 EUR to AED * 2", "... + 10%", "... * 2 + 5", "(2100 EUR to AED) + 150",
+    // "... - tax * 2", with an optional final "to CURR".
+    // On failure `rewritten`, when set, receives "amount CURR tail" for the
+    // ordinary evaluators (tails with units or currencies outside our tables).
+    auto tryCurrencyConversionThenMath = [&](const QString &text, QString *outResult,
+                                             QString *outCurrency, QString *rewritten) -> bool {
+        static QRegularExpression bracketedRx(
+            R"(^\(\s*([^()]+?\s+(?:to|in)\s+[A-Za-z]{2,5})\s*\)\s*([-+*/].+)$)",
+            QRegularExpression::CaseInsensitiveOption);
+        static QRegularExpression plainRx(
+            R"(^(.+?\s+(?:to|in)\s+[A-Za-z]{2,5})\s*([-+*/].+)$)",
+            QRegularExpression::CaseInsensitiveOption);
+        const QString trimmedText = text.trimmed();
+        if (trimmedText.size() > kMaxConversionMathLength)
+            return false;
+        auto m = bracketedRx.match(trimmedText);
+        if (!m.hasMatch())
+            m = plainRx.match(trimmedText);
+        if (!m.hasMatch())
+            return false;
+
+        QString ignoredText, currency;
+        double amount = 0.0;
+        if (!tryEvaluateCurrencyExpr(m.captured(1), &ignoredText, &currency, &amount) || currency.isEmpty()
+                || !hasUsdRateForSymbol(currency) || !tailStartsWithOperand(m.captured(2)))
+            return false;
+
+        const QString amountText = QString::number(amount, 'g', 17);
+        // "amount CURR", not "CURR amount": the latter is misread by libqalculate
+        // next to a currency outside our rate tables ("EUR 80 + 5 PLN").
+        if (rewritten && amount >= 0.0)
+            *rewritten = amountText + QLatin1Char(' ') + currency + QLatin1Char(' ') + m.captured(2);
+
+        return currencyArithmetic(QStringLiteral("(%1) %2").arg(amountText, m.captured(2)),
+                                  currency, outResult, outCurrency);
+    };
+
+    // Bracketed currency conversions anywhere in the line: "2 * (100 USD to EUR) + 1",
+    // "5 + (100 USD to EUR) + (10 GBP to EUR)". Every bracket becomes its amount
+    // in the currency of the first one, then the line is plain money arithmetic.
+    auto tryCurrencyBracketMath = [&](const QString &text, QString *outResult, QString *outCurrency) -> bool {
+        static QRegularExpression bracketRx(
+            R"((?<![\p{L}\d_])\(\s*([^()]+?\s+(?:to|in)\s+[A-Za-z]{2,5})\s*\))",
+            QRegularExpression::CaseInsensitiveOption | QRegularExpression::UseUnicodePropertiesOption);
+        const QString trimmedText = text.trimmed();
+        if (trimmedText.size() > kMaxConversionMathLength)
+            return false;
+        QString expression, currency;
+        double currencyRate = 0.0;
+        qsizetype last = 0;
+        auto it = bracketRx.globalMatch(trimmedText);
+        while (it.hasNext()) {
+            const auto match = it.next();
+            QString ignoredText, tag;
+            double amount = 0.0;
+            if (!tryEvaluateCurrencyExpr(match.captured(1), &ignoredText, &tag, &amount) || tag.isEmpty())
+                continue;
+            bool ok = false;
+            const double rate = usdRateForSymbol(tag, &ok);
+            if (!ok || rate <= 0.0)
+                return false;
+            if (currency.isEmpty()) {
+                currency = tag;
+                currencyRate = rate;
+            }
+            expression += trimmedText.mid(last, match.capturedStart() - last)
+                          + QLatin1Char('(') + QString::number(amount * rate / currencyRate, 'g', 17) + QLatin1Char(')');
+            last = match.capturedEnd();
+        }
+        if (currency.isEmpty())
+            return false;
+        expression += trimmedText.mid(last);
+        return currencyArithmetic(expression, currency, outResult, outCurrency);
+    };
+
+    static const QString unitPattern = QStringLiteral(
+        R"(([A-Za-z°µ][A-Za-z0-9°µ]*(?:[/*][A-Za-z°µ][A-Za-z0-9°µ]*|\^-?\d+)*))");
+    // A conversion word followed by its target; a bare "in" is inches ("5 ft + 3 in").
+    static QRegularExpression conversionWordRx(
+        R"((?<![\p{L}\d_])(?:to|in|as)\s+[A-Za-z°µ])",
+        QRegularExpression::CaseInsensitiveOption | QRegularExpression::UseUnicodePropertiesOption);
+
+    // Removes " to <unit>" for exactly this unit: inside a line that is converted
+    // to that unit anyway it changes nothing ("1 km to m + 1 km to m + 5").
+    auto stripConversionsTo = [&](const QString &text, const QString &unit) -> QString {
+        static QRegularExpression rx(
+            QStringLiteral(R"(\s+(?:to|in|as)\s+)") + unitPattern + QStringLiteral(R"((?![A-Za-z0-9°µ/^*]))"),
+            QRegularExpression::CaseInsensitiveOption);
+        QString out;
+        qsizetype last = 0;
+        auto it = rx.globalMatch(text);
+        while (it.hasNext()) {
+            const auto match = it.next();
+            if (match.captured(1) != unit)
+                continue;
+            out += text.mid(last, match.capturedStart() - last);
+            last = match.capturedEnd();
+        }
+        return out + text.mid(last);
+    };
+
+    // The amount of `left` in `unit`, measured two ways: as a ratio to one unit,
+    // and as the coefficient of the converted quantity. They agree for ordinary
+    // units; for units with an offset (celsius, fahrenheit) only the coefficient
+    // is the amount, and a ratio that is not a number means `left` cannot be
+    // expressed in the unit at all. A quantity without a single coefficient
+    // (time printed as "1 h + 30 min") goes by its ratio.
+    auto unitAmount = [&](const QString &left, const QString &unit, double *coefficient, bool *proportional) -> bool {
+        double ratio = 0.0;
+        if (!numberOf(QStringLiteral("(%1)/(1 %2)").arg(left, unit), &ratio))
+            return false;
+        m_calc->clearMessages();
+        MathStructure quantity;
+        m_calc->calculate(&quantity, QStringLiteral("%1 to %2").arg(left, unit).toStdString(), kHelperTimeoutMs, eo);
+        if (m_calc->aborted() || hasCalculationError(m_calc))
+            return false;
+        *coefficient = ratio;
+        if (quantity.isMultiplication() && quantity.size() >= 2 && quantity[0].isNumber()
+                && !quantity[0].number().hasImaginaryPart()) {
+            *coefficient = quantity[0].number().floatValue();
+        } else if (quantity.isUnit() || quantity.isPower()) {
+            *coefficient = 1.0;
+        }
+        if (!std::isfinite(*coefficient))
+            return false;
+        *proportional = qAbs(ratio - *coefficient) <= 1e-9 * qMax(1.0, qAbs(*coefficient));
+        return true;
+    };
+
+    // `expression` is a quantity of `unit`, possibly with plain numbers added to
+    // it ("1000 m + 5 cm + 3"). Returns a line that prints it in `finalUnit` with
+    // the plain numbers counted in `unit`, as Numi does.
+    auto adoptPlainNumbers = [&](const QString &expression, const QString &unit, const QString &finalUnit) -> QString {
+        const QString converted = QStringLiteral("(%1) to %2").arg(expression, finalUnit);
+        m_calc->clearMessages();
+        MathStructure sum;
+        m_calc->calculate(&sum, expression.toStdString(), kHelperTimeoutMs, eo);
+        if (m_calc->aborted() || hasCalculationError(m_calc))
+            return converted;
+        MathStructure one;
+        m_calc->calculate(&one, QStringLiteral("1 %1").arg(unit).toStdString(), kHelperTimeoutMs, eo);
+        if (m_calc->aborted() || hasCalculationError(m_calc))
+            return converted;
+        auto amountIn = [&](MathStructure quantity, Number *amount) {
+            quantity.divide(one);
+            quantity.eval(eo);
+            if (!quantity.isNumber() || quantity.number().hasImaginaryPart())
+                return false;
+            *amount = quantity.number();
+            return true;
+        };
+
+        Number plain;
+        bool hasPlain = false;
+        if (sum.isAddition()) {
+            for (size_t i = sum.size(); i >= 1; --i) {
+                if (sum[i - 1].isNumber() && !sum[i - 1].number().hasImaginaryPart()) {
+                    plain.add(sum[i - 1].number());
+                    sum.delChild(i);
+                    hasPlain = true;
+                }
+            }
+            if (sum.size() == 1)
+                sum.setToChild(1);
+        }
+        Number total;
+        // Not an amount of the unit: a plain number ("(1 km to m) / (2 km to m)")
+        // stays one; anything else ("(2 m to cm) * (3 m to cm)", an area) is still
+        // expressed through the unit.
+        if (!hasPlain && sum.isNumber())
+            return expression;
+        if ((hasPlain && sum.size() == 0) || !amountIn(sum, &total))
+            return converted;
+        if (!hasPlain)
+            return converted;
+        total.add(plain);
+        PrintOptions exact;
+        exact.number_fraction_format = FRACTION_FRACTIONAL;
+        exact.base = 10;
+        exact.use_unicode_signs = false;
+        return QStringLiteral("(%1) %2 to %3").arg(QString::fromStdString(total.print(exact)), unit, finalUnit);
+    };
+
     // Unit conversion followed by arithmetic ("1 km to m + 5", "(1 km to m) * 2",
     // "1 km to m + 5 cm", "1 km to m + 5 to cm"), rewritten into one expression
     // libqalculate evaluates exactly. Returns the text unchanged when it has no
     // such shape or the left side is not a quantity of the target unit (number
     // bases, time zones, incompatible units).
     auto convertThenContinue = [&](const QString &text) -> QString {
-        static const QString unitPattern = QStringLiteral(
-            R"(([A-Za-z°µ][A-Za-z0-9°µ]*(?:[/*][A-Za-z°µ][A-Za-z0-9°µ]*|\^-?\d+)*))");
         static QRegularExpression bracketedRx(
             QStringLiteral(R"(^\(\s*([^()]+)\s+(?:to|in|as)\s+)") + unitPattern
                 + QStringLiteral(R"(\s*\)\s*([-+*/].+)$)"),
@@ -1517,8 +1672,11 @@ QList<LineResult> QalcBridge::evaluateDocument(const QString &source,
             m = plainRx.match(trimmedText);
         if (!m.hasMatch() || !tailStartsWithOperand(m.captured(3)))
             return text;
-        const QString left = m.captured(1);
         const QString unit = m.captured(2);
+        // "1 km to m + 1 km to m + 5": earlier conversions to the same unit are no-ops.
+        const QString left = stripConversionsTo(m.captured(1), unit);
+        if (left.contains(conversionWordRx))
+            return text;
         QString tail = m.captured(3);
 
         // "1 km to m + 5 to cm": the last conversion applies to the whole line.
@@ -1531,34 +1689,10 @@ QList<LineResult> QalcBridge::evaluateDocument(const QString &source,
             finalUnit = fm.captured(1);
             tail = tail.left(fm.capturedStart());
         }
-        static QRegularExpression conversionWordRx(
-            R"((?<![\p{L}\d_])(?:to|in|as)(?![\p{L}\d_]))",
-            QRegularExpression::CaseInsensitiveOption | QRegularExpression::UseUnicodePropertiesOption);
-
-        // The amount in the target unit, measured two ways: as a ratio to one
-        // unit, and as the coefficient of the converted quantity. They agree for
-        // ordinary units; for units with an offset (celsius, fahrenheit) only the
-        // coefficient is the amount, and a ratio that is not a number means the
-        // left side cannot be expressed in the unit at all. A quantity without a
-        // single coefficient (time printed as "1 h + 30 min") goes by its ratio.
-        double ratio = 0.0;
-        if (!numberOf(QStringLiteral("(%1)/(1 %2)").arg(left, unit), &ratio))
+        double coefficient = 0.0;
+        bool proportional = false;
+        if (!unitAmount(left, unit, &coefficient, &proportional))
             return text;
-        m_calc->clearMessages();
-        MathStructure quantity;
-        m_calc->calculate(&quantity, QStringLiteral("%1 to %2").arg(left, unit).toStdString(), kHelperTimeoutMs, eo);
-        if (m_calc->aborted() || hasCalculationError(m_calc))
-            return text;
-        double coefficient = ratio;
-        if (quantity.isMultiplication() && quantity.size() >= 2 && quantity[0].isNumber()
-                && !quantity[0].number().hasImaginaryPart()) {
-            coefficient = quantity[0].number().floatValue();
-        } else if (quantity.isUnit() || quantity.isPower()) {
-            coefficient = 1.0;
-        }
-        if (!std::isfinite(coefficient))
-            return text;
-        const bool proportional = qAbs(ratio - coefficient) <= 1e-9 * qMax(1.0, qAbs(coefficient));
 
         QString plainTail;
         if (numericTail(tail, &plainTail)) {
@@ -1569,11 +1703,144 @@ QList<LineResult> QalcBridge::evaluateDocument(const QString &source,
                 return text;
             return QStringLiteral("%1 %2 to %3").arg(QString::number(total, 'g', 15), unit, finalUnit);
         }
-        // A tail with units of its own ("+ 5 cm"): the first conversion only
-        // named the unit of the result.
+        // A tail with units of its own ("+ 5 cm", "+ 5 cm + 3"): the first
+        // conversion named the unit of the result and of the plain numbers.
+        tail = stripConversionsTo(tail, unit);
         if (!proportional || tail.contains(conversionWordRx))
             return text;
-        return QStringLiteral("(%1) %2 to %3").arg(left, substituteVars(tail), finalUnit);
+        // A tail without units that numericTail refused is a typo ("+ 5 5"): its
+        // numbers are not counted in the unit, so the result shows the leftover
+        // instead of a confident amount.
+        static QRegularExpression lettersRx(R"([A-Za-z°µ])");
+        if (!tail.contains(lettersRx))
+            return QStringLiteral("(%1) %2 to %3").arg(left, tail, finalUnit);
+        return adoptPlainNumbers(QStringLiteral("(%1) %2").arg(left, substituteVars(tail)), unit, finalUnit);
+    };
+
+    // Bracketed unit conversions anywhere in the line: "2 * (3 km to m) + 1",
+    // "(1 km to m) + (2 km to m)". Every bracket becomes the quantity itself,
+    // written in its target unit; the first bracket names the unit of the result
+    // and of the plain numbers added to it.
+    auto resolveBracketedConversions = [&](const QString &text) -> QString {
+        static QRegularExpression bracketRx(
+            QStringLiteral(R"((?<![\p{L}\d_])\(\s*([^()]+?)\s+(?:to|in|as)\s+)") + unitPattern + QStringLiteral(R"(\s*\))"),
+            QRegularExpression::CaseInsensitiveOption | QRegularExpression::UseUnicodePropertiesOption);
+        static QRegularExpression finalConversionRx(
+            QStringLiteral(R"(\s+(?:to|in|as)\s+)") + unitPattern + QStringLiteral(R"(\s*$)"),
+            QRegularExpression::CaseInsensitiveOption);
+        const QString trimmedText = text.trimmed();
+        if (trimmedText.size() > kMaxConversionMathLength)
+            return text;
+        QString expression, unit;
+        qsizetype last = 0;
+        auto it = bracketRx.globalMatch(trimmedText);
+        while (it.hasNext()) {
+            const auto match = it.next();
+            double coefficient = 0.0;
+            bool proportional = false;
+            if (!unitAmount(match.captured(1), match.captured(2), &coefficient, &proportional) || !proportional)
+                return text;
+            if (unit.isEmpty())
+                unit = match.captured(2);
+            expression += trimmedText.mid(last, match.capturedStart() - last)
+                          + QStringLiteral("(((%1)/(1 %2)) %2)").arg(match.captured(1), match.captured(2));
+            last = match.capturedEnd();
+        }
+        if (unit.isEmpty())
+            return text;
+        expression += trimmedText.mid(last);
+
+        QString finalUnit = unit;
+        const auto fm = finalConversionRx.match(expression);
+        if (fm.hasMatch()) {
+            finalUnit = fm.captured(1);
+            expression = expression.left(fm.capturedStart());
+        }
+        if (expression.contains(conversionWordRx))
+            return text;
+        return adoptPlainNumbers(expression, unit, finalUnit);
+    };
+
+    // Temperature shorthand with single letters ("100 F to C", "100 F to C + 5",
+    // "(100 F to C) * 2"); libqalculate reads C and F as coulomb and farad.
+    // Returns true when the text is such a conversion; `error` is set for a
+    // temperature below absolute zero.
+    auto tryTemperatureExpression = [&](const QString &text, QString *display, double *value, QString *error) -> bool {
+        static QRegularExpression bracketedRx(
+            R"(^\(\s*([^()]+?\s+to\s+[°º]?[CFK])\s*\)\s*([-+*/].+)$)",
+            QRegularExpression::CaseInsensitiveOption);
+        static QRegularExpression plainRx(
+            R"(^(.+?\s+to\s+[°º]?[CFK])\s*([-+*/].+)$)",
+            QRegularExpression::CaseInsensitiveOption);
+        const QString belowZero = QStringLiteral("Temperature below absolute zero (0 K = −273.15 °C)");
+        error->clear();
+        const QString trimmedText = text.trimmed();
+
+        QString plainResult;
+        if (tryTemperatureConversion(trimmedText, m_decimalPlaces, &plainResult, value)) {
+            if (plainResult.isEmpty())
+                *error = belowZero;
+            *display = plainResult;
+            return true;
+        }
+
+        QRegularExpressionMatch tm;
+        if (trimmedText.size() <= kMaxConversionMathLength) {
+            tm = bracketedRx.match(trimmedText);
+            if (!tm.hasMatch())
+                tm = plainRx.match(trimmedText);
+        }
+        QString tempText, tempLabel, plainTail;
+        double degrees = 0.0;
+        if (!tm.hasMatch()
+                || !tailStartsWithOperand(tm.captured(2))
+                || !numericTail(tm.captured(2), &plainTail)
+                || !tryTemperatureConversion(tm.captured(1), m_decimalPlaces, &tempText, &degrees, &tempLabel))
+            return false;
+        if (tempText.isEmpty()) {
+            *error = belowZero;
+            return true;
+        }
+        // Negative degrees go in brackets so "-40 * 2" keeps its sign.
+        if (!numberOf(QStringLiteral("(%1) %2").arg(QString::number(degrees, 'g', 15), plainTail), value))
+            return false;
+        *display = smartFormat(*value, m_decimalPlaces) + QLatin1Char(' ') + tempLabel;
+        return true;
+    };
+
+    // "255 to hex", "10 in bin", "8 as oct", also with arithmetic after it
+    // ("255 to hex + 1" → 0x100). Whole numbers only.
+    auto tryBaseConversion = [&](const QString &text, QString *display, double *outValue) -> bool {
+        static QRegularExpression baseRx(
+            R"(^(.+?)\s+(?:to|in|as)\s+(hex|hexadecimal|bin|binary|oct|octal)(\s*[-+*/].+)?$)",
+            QRegularExpression::CaseInsensitiveOption);
+        const QString trimmedText = text.trimmed();
+        if (trimmedText.size() > kMaxConversionMathLength)
+            return false;
+        const auto m = baseRx.match(trimmedText);
+        // An "=" on the left is an assignment or a comparison, not a number; a
+        // user variable called bin/hex/oct keeps its meaning.
+        if (!m.hasMatch() || m.captured(1).contains(QLatin1Char('='))
+                || m_displayToInternal.contains(m.captured(2)))
+            return false;
+        QString plainTail;
+        const QString tail = m.captured(3).trimmed();
+        if (!tail.isEmpty() && (!tailStartsWithOperand(tail) || !numericTail(tail, &plainTail)))
+            return false;
+        double value = 0.0;
+        if (!numberOf(QStringLiteral("(%1) %2").arg(substituteVars(m.captured(1)), plainTail), &value))
+            return false;
+        const double rounded = std::round(value);
+        if (qAbs(value - rounded) > 1e-9 || qAbs(rounded) >= 9007199254740992.0)
+            return false;
+        const QString base = m.captured(2).toLower();
+        const int radix = base.startsWith(QLatin1Char('h')) ? 16 : base.startsWith(QLatin1Char('b')) ? 2 : 8;
+        const QString prefix = radix == 16 ? QStringLiteral("0x") : radix == 2 ? QStringLiteral("0b") : QStringLiteral("0o");
+        const qint64 whole = static_cast<qint64>(rounded);
+        *display = (whole < 0 ? QStringLiteral("-") : QString()) + prefix
+                   + QString::number(qAbs(whole), radix).toUpper();
+        *outValue = rounded;
+        return true;
     };
 
     for (const QString &rawLine : lines) {
@@ -1650,7 +1917,8 @@ QList<LineResult> QalcBridge::evaluateDocument(const QString &source,
             bool currencyHandled = tryEvaluateCurrencyExpr(line.trimmed(), &currResult, &currTag);
             if (!currencyHandled) {
                 QString rewritten;
-                currencyHandled = tryCurrencyConversionThenMath(line, &currResult, &currTag, &rewritten);
+                currencyHandled = tryCurrencyConversionThenMath(line, &currResult, &currTag, &rewritten)
+                                  || tryCurrencyBracketMath(line, &currResult, &currTag);
                 if (!currencyHandled && !rewritten.isEmpty()) {
                     line = rewritten;
                     currencyHandled = tryEvaluateCurrencyExpr(line.trimmed(), &currResult, &currTag);
@@ -1804,62 +2072,33 @@ QList<LineResult> QalcBridge::evaluateDocument(const QString &source,
             continue;
         }
 
-        // Arithmetic after a temperature conversion ("100 F to C + 5",
-        // "(100 F to C) * 2"): plain numbers apply to the converted degrees.
         {
-            static QRegularExpression bracketedRx(
-                R"(^\(\s*([^()]+?\s+to\s+[°º]?[CFK])\s*\)\s*([-+*/].+)$)",
-                QRegularExpression::CaseInsensitiveOption);
-            static QRegularExpression plainRx(
-                R"(^(.+?\s+to\s+[°º]?[CFK])\s*([-+*/].+)$)",
-                QRegularExpression::CaseInsensitiveOption);
-            QRegularExpressionMatch tm;
-            if (trimmed.size() <= kMaxConversionMathLength) {
-                tm = bracketedRx.match(trimmed);
-                if (!tm.hasMatch())
-                    tm = plainRx.match(trimmed);
-            }
-            QString tempText, tempLabel, plainTail;
-            double degrees = 0.0;
-            if (tm.hasMatch()
-                    && tailStartsWithOperand(tm.captured(2))
-                    && numericTail(tm.captured(2), &plainTail)
-                    && tryTemperatureConversion(tm.captured(1), m_decimalPlaces, &tempText, &degrees, &tempLabel)) {
-                if (tempText.isEmpty()) {
+            QString tempDisplay, tempError;
+            double tempValue = 0.0;
+            if (tryTemperatureExpression(trimmed, &tempDisplay, &tempValue, &tempError)) {
+                if (!tempError.isEmpty()) {
                     res.ok = false;
-                    res.error = QStringLiteral("Temperature below absolute zero (0 K = −273.15 °C)");
-                    results.append(res);
-                    if (progress) progress(results.size() - 1);
-                    continue;
-                }
-                // Negative degrees go in brackets so "-40 * 2" keeps its sign.
-                double value = 0.0;
-                if (numberOf(QStringLiteral("(%1) %2").arg(QString::number(degrees, 'g', 15), plainTail), &value)) {
+                    res.error = tempError;
+                } else {
                     res.ok = true;
-                    res.result = smartFormat(value, m_decimalPlaces) + QLatin1Char(' ') + tempLabel;
+                    res.result = tempDisplay;
                     res.hasNumericValue = true;
-                    res.numericValue = value;
-                    results.append(res);
-                    if (progress) progress(results.size() - 1);
-                    continue;
+                    res.numericValue = tempValue;
                 }
+                results.append(res);
+                if (progress) progress(results.size() - 1);
+                continue;
             }
         }
 
         {
-            QString tempResult;
-            if (tryTemperatureConversion(trimmed, m_decimalPlaces, &tempResult)) {
-                if (tempResult.isEmpty()) {
-                    // Physics violation (e.g. below absolute zero)
-                    res.ok = false;
-                    res.error = QStringLiteral("Temperature below absolute zero (0 K = −273.15 °C)");
-                } else {
-                    res.ok = true;
-                    res.result = tempResult;
-                    res.hasNumericValue = parseDisplayNumber(tempResult, &res.numericValue);
-                }
+            QString baseDisplay;
+            double baseValue = 0.0;
+            if (tryBaseConversion(line, &baseDisplay, &baseValue)) {
+                res.ok = true;
+                res.result = baseDisplay;
                 results.append(res);
-        if (progress) progress(results.size() - 1);
+                if (progress) progress(results.size() - 1);
                 continue;
             }
         }
@@ -1968,7 +2207,39 @@ QList<LineResult> QalcBridge::evaluateDocument(const QString &source,
                 rawRhs = annM.captured(1).trimmed();
 
             // Preprocess RHS: substitute multi-word display names, then apply percent patterns.
-            QString rhs = convertThenContinue(applyPercentPreprocess(substituteVars(rawRhs)));
+            QString rhs = applyPercentPreprocess(substituteVars(rawRhs));
+            {
+                const QString continued = convertThenContinue(rhs);
+                rhs = continued != rhs ? continued : resolveBracketedConversions(rhs);
+            }
+
+            // Temperature shorthand or a number base on the right side
+            // ("c = 100 F to C + 5", "h = 255 to hex"): the variable holds the number.
+            {
+                QString tempDisplay, tempError;
+                double tempValue = 0.0;
+                if (tryTemperatureExpression(rawRhs, &tempDisplay, &tempValue, &tempError)
+                        || tryBaseConversion(rawRhs, &tempDisplay, &tempValue)) {
+                    if (!tempError.isEmpty()) {
+                        res.ok = false;
+                        res.error = tempError;
+                    } else {
+                        m_varNumericValue[displayName] = tempValue;
+                        m_userVarDisplayValues[displayName] = tempDisplay;
+                        const QString assignment = QStringLiteral("%1 := %2").arg(internalName).arg(tempValue, 0, 'g', 15);
+                        MathStructure assigned;
+                        m_calc->calculate(&assigned, assignment.toStdString(), kLineTimeoutMs, eo);
+                        res.ok = true;
+                        res.result = tempDisplay;
+                        // A number shown in another base stays out of the total, as on its own line.
+                        res.hasNumericValue = !tempDisplay.contains(QRegularExpression(QStringLiteral("^-?0[xbo]")));
+                        res.numericValue = tempValue;
+                    }
+                    results.append(res);
+                    if (progress) progress(results.size() - 1);
+                    continue;
+                }
+            }
 
             // Try currency evaluation on the RHS before libqalculate.
             // tryEvaluateCurrencyExpr looks up m_varCurrencyTag by display name — pass original RHS.
@@ -1976,7 +2247,8 @@ QList<LineResult> QalcBridge::evaluateDocument(const QString &source,
             {
                 QString currResult, currTag;
                 if (tryEvaluateCurrencyExpr(rhsForCurrency, &currResult, &currTag)
-                        || tryCurrencyConversionThenMath(rhsForCurrency, &currResult, &currTag, nullptr)) {
+                        || tryCurrencyConversionThenMath(rhsForCurrency, &currResult, &currTag, nullptr)
+                        || tryCurrencyBracketMath(rhsForCurrency, &currResult, &currTag)) {
                     double numVal = 0.0;
                     parseDisplayNumber(currResult, &numVal);
                     if (std::isfinite(numVal)) {
@@ -2086,7 +2358,11 @@ QList<LineResult> QalcBridge::evaluateDocument(const QString &source,
                 }
             }
 
-            line = convertThenContinue(applyPercentPreprocess(substituteVars(line)));
+            line = applyPercentPreprocess(substituteVars(line));
+            {
+                const QString continued = convertThenContinue(line);
+                line = continued != line ? continued : resolveBracketedConversions(line);
+            }
             try {
                 m_calc->clearMessages();
                 MathStructure result;
@@ -2134,6 +2410,22 @@ QList<LineResult> QalcBridge::evaluateDocument(const QString &source,
                             res.hasNumericValue = parseDisplayNumber(out, &res.numericValue);
                         if (res.hasNumericValue)
                             res.totalKey = singleQuantity ? displayKey : totalKey;
+                        // A quantity printed with mixed units ("1 h + 30 min") has no
+                        // single number to read back: take the amount in the unit the
+                        // line converts to.
+                        static QRegularExpression finalTargetRx(
+                            QStringLiteral(R"(^(.+)\s+(?:to|in|as)\s+)") + unitPattern + QStringLiteral(R"(\s*$)"),
+                            QRegularExpression::CaseInsensitiveOption);
+                        const auto target = finalTargetRx.match(line.trimmed());
+                        double amount = 0.0;
+                        static QRegularExpression mixedUnitsRx(R"(\s[+-]\s)");
+                        if (!singleQuantity && out.contains(mixedUnitsRx) && target.hasMatch()
+                                && !target.captured(1).contains(conversionWordRx)
+                                && numberOf(QStringLiteral("(%1)/(1 %2)").arg(target.captured(1), target.captured(2)), &amount)) {
+                            res.hasNumericValue = true;
+                            res.numericValue = amount;
+                            res.totalKey = target.captured(2).toUpper();
+                        }
                         const QString printError = takeCalculationError(m_calc);
                         res.ok = printError.isEmpty();
                         if (!res.ok) res.error = printError;
