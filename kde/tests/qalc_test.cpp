@@ -708,6 +708,51 @@ static void runSuite(QalcBridge &bridge) {
                   names.size() == 3 && names[2].result == "EUR 100",
                   names.size() == 3 ? names[2].result : QString(), "EUR 100");
         }
+        {
+            // Conversions inside a line, several conversions, plain numbers next to units.
+            struct Case { const char *expr; const char *text; };
+            const Case inside[] = {
+                {"2 * (3 km to m) + 1",              "6,001 m"},
+                {"(1 km to m) + (2 km to m)",        "3,000 m"},
+                {"1 km to m + 1 km to m + 5",        "2,005 m"},
+                {"1 km to m + 5 cm + 3",             "1,003 m"},
+                {"5 ft + 3 in to cm + 1",            "161 cm"},
+                {"2 * (100 USD to EUR) + 1",         "EUR 161"},
+                {"5 + (100 USD to EUR) + (10 GBP to EUR)", "EUR 97"},
+                {"255 to hex",                       "0xFF"},
+                {"255 to hex + 1",                   "0x100"},
+                {"10 in bin",                        "0b1010"},
+            };
+            for (const Case &c : inside) {
+                auto r = eval(c.expr);
+                check(qPrintable(QStringLiteral("conversion inside a line: %1").arg(c.expr)),
+                      r.ok && r.result == c.text, r.result, c.text);
+            }
+            auto typo = eval("1 km to m + 5 5");
+            check("malformed unit tail is not evaluated as a number", typo.result != "1,055 m", typo.result, "not 1,055 m");
+        }
+        {
+            // Single-letter temperatures on the right side of an assignment.
+            auto r = bridge.evaluateDocument("c = 100 F to C + 5\nc * 2\nz = -300 K to C");
+            check("temperature conversion in an assignment",
+                  r.size() == 3 && r[0].ok && r[0].result == QString::fromUtf8("43 °C")
+                      && r[1].ok && qAbs(r[1].numericValue - 85.5555555556) < 1e-6 && !r[2].ok,
+                  r.size() == 3 ? r[0].result + " | " + r[1].result + " | " + r[2].error : QString(),
+                  "43 °C | 86 | below absolute zero");
+        }
+        {
+            // The footer value of results printed with mixed units or in scientific notation.
+            auto mixed = eval("90 minutes to hours");
+            check("mixed-unit display exposes the amount in the target unit",
+                  mixed.ok && mixed.hasNumericValue && qAbs(mixed.numericValue - 1.5) < 1e-9,
+                  QString("%1 (%2)").arg(mixed.result, QString::number(mixed.numericValue)), "1 h + 30 min (1.5)");
+            bridge.setDecimalPlaces(2);   // scientific notation is never used at 0 decimals
+            auto tiny = eval("0.004 BTC");
+            bridge.setDecimalPlaces(0);
+            check("scientific notation display exposes the real value",
+                  tiny.ok && tiny.result == "BTC 4e-3" && tiny.hasNumericValue && qAbs(tiny.numericValue - 0.004) < 1e-12,
+                  QString("%1 (%2)").arg(tiny.result, QString::number(tiny.numericValue)), "BTC 4e-3 (0.004)");
+        }
         auto untouched = eval("60 km/h to m/s");
         check("unit conversion with '/' in the target is not split",
               untouched.ok && untouched.result == "17 m/s", untouched.result, "17 m/s");

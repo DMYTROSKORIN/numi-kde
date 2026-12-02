@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.90 - 2026-12-02
+
+### Fix
+
+- **Conversions inside a line.** A bracketed conversion may stand anywhere: `2 * (3 km to m) + 1` → `6,001 m` (was `6,000 m`), `(1 km to m) + (2 km to m)` → `3,000 m` (was `1,000 m`), `2 * (100 USD to EUR) + 1`, `5 + (100 USD to EUR) + (10 GBP to EUR)`. Several conversions to the same unit add up without brackets too (`1 km to m + 1 km to m + 5`), and plain numbers next to other units count in the target unit (`1 km to m + 5 cm + 3` → `1,003.05 m`).
+- **Temperature shorthand in assignments.** `c = 100 F to C` stored `100 C/V`; it now stores 37.78 °C, also with arithmetic after it (`c = 100 F to C + 5`).
+- **Total footer.** A result printed with mixed units (`90 minutes to hours` → `1 h + 30 min`) counted as `1`, and one printed in scientific notation (`BTC 4e-3`) as `4`; both now count with their real value.
+
+### Added
+
+- **Number bases.** `255 to hex` → `0xFF`, `10 in bin` → `0b1010`, `8 as oct` → `0o10`, for whole numbers, also with arithmetic after it (`255 to hex + 1` → `0x100`). Before, these lines showed an error.
+
 ## 0.1.89 - 2026-12-02
 
 ### Fix
