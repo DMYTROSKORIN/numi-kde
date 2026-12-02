@@ -46,7 +46,7 @@
   <releases>
     <release version="0.1.89" date="2026-12-02">
       <description>
-        <p>Arithmetic after a currency conversion is applied to the converted amount: "2100 EUR to AED +150" adds 150 AED.</p>
+        <p>Arithmetic after a conversion is applied to the converted amount: "2100 EUR to AED +150" adds 150 AED, "1 km to m + 5" gives 1,005 m.</p>
       </description>
     </release>
     <release version="0.1.88" date="2026-10-06">

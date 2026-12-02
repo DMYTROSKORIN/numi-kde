@@ -4,7 +4,15 @@
 
 ### Fix
 
-- **Arithmetic after a currency conversion.** `2100 EUR to AED +150` printed an unsimplified formula, because everything after `to` was handed to libqalculate as the target unit. The line is now converted first and the rest is applied to the converted amount, as in Numi: `+150` adds 150 AED, and `* 2`, `/ 4`, `+ 10%`, another currency (`- 150 USD`) and the bracketed form `(2100 EUR to AED) + 150` work the same way. Before, `2100 EUR to AED * 2` silently ignored the `* 2`.
+- **Arithmetic after a conversion.** `2100 EUR to AED +150` printed an unsimplified formula, and `2100 EUR to AED * 2` or `1 km to m + 5` silently ignored everything after the target unit, because libqalculate reads the rest of the line as part of that unit. The line is now converted first and the rest is applied to the converted amount, as in Numi; a plain number counts in the target currency or unit:
+  - currencies: `+150`, `* 2`, `/ 4`, `+ 10%`, compound tails (`* 2 + 5`), other currencies and variables (`- 150 USD`, `- tax * 2`), brackets (`(2100 EUR to AED) + 150`), a final conversion (`100 USD to EUR + 5 to AED`);
+  - units: `1 km to m + 5` → `1,005 m`, `60 km/h to m/s * 2`, `1 km to m + 5 cm`, `1 km to m + 5 to cm`, computed exactly (`1/3 km to m * 3` → `1,000 m`);
+  - temperatures: `100 F to C + 5`, `20 celsius to fahrenheit + 5`;
+  - the same on the right side of an assignment, where `B = 100 USD to EUR * 2` keeps its currency for later lines.
+
+### CI
+
+- ThreadSanitizer job: the container may disable ASLR (`seccomp=unconfined`); the current GitHub runner image otherwise stops TSAN with *unable to disable ASLR*.
 
 ## 0.1.88 - 2026-10-06
 

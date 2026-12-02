@@ -140,8 +140,8 @@ sudo dnf install -y kde/build-release/numi-kde-*.rpm
 |---|---|
 | **Document mode** | One expression per line, results aligned in a live column, automatic total of all numeric lines (plain numbers sum with a single currency; mixed currencies show no total) |
 | **Math** | Arithmetic, variables, functions — `sqrt`, `sin`, `log`, `sum(x^2, 1, 10, x)` and everything else libqalculate knows |
-| **Unit conversion** | Length, weight, speed, area, data, time — natural syntax like `10 m to ft`, `60 km/h to m/s`, `1 GiB to MB` |
-| **Currency** | Live fiat rates via Frankfurter · top-50 crypto via CoinGecko · mixed arithmetic like `600 AED + 400 USD` · configurable default currency |
+| **Unit conversion** | Length, weight, speed, area, data, time — natural syntax like `10 m to ft`, `60 km/h to m/s`, `1 GiB to MB` · arithmetic after a conversion: `1 km to m + 5` → `1,005 m` |
+| **Currency** | Live fiat rates via Frankfurter · top-50 crypto via CoinGecko · mixed arithmetic like `600 AED + 400 USD` · convert, then keep calculating: `2100 EUR to AED + 150` · configurable default currency |
 | **Date math** | `today/now/tomorrow/yesterday ± N days/weeks/months/years` · `01.01.2000 + 25 years` · `15.05.26 + 2 weeks` · spans like `today - 01.01.2000` |
 | **Time arithmetic** | `time + 60 min` · `2 hours + 30 minutes` · `90 minutes to hours` |
 | **Percentages** | `20% of 500` · `500 + 10%` · `500 - 10%` |
