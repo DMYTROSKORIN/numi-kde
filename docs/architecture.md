@@ -1,6 +1,6 @@
 # Architecture
 
-Last updated: 2026-10-06 (v0.1.88).
+Last updated: 2026-12-02 (v0.1.89).
 
 ## Product Shape
 
