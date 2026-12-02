@@ -929,24 +929,32 @@ QString QalcBridge::convertCurrencyExpression(const QString &expression, bool *c
 // (pure math / dates / physics units) so it safely falls through to libqalculate.
 bool QalcBridge::tryEvaluateCurrencyExpr(const QString &rawExpr,
                                           QString *outResult,
-                                          QString *outCurrency) const
+                                          QString *outCurrency,
+                                          double *outValue) const
 {
     QString expr = rawExpr.trimmed();
     if (expr.isEmpty())
         return false;
 
-    // Strip trailing "to CURR" / "in CURR"
+    // Strip "to CURR" / "in CURR". The conversion may be followed by more
+    // signed terms ("2100 EUR to AED +150"): they are added after the
+    // conversion, and a plain number among them counts in the target currency.
     QString targetCurrency;
     {
         static QRegularExpression toRx(
-            "\\b(?:to|in)\\s+([A-Za-z]{2,5})\\s*$",
+            "\\b(?:to|in)\\s+([A-Za-z]{2,5})\\s*([+-].*)?$",
             QRegularExpression::CaseInsensitiveOption);
         const auto m = toRx.match(expr);
         if (m.hasMatch()) {
             const QString c = m.captured(1).toUpper();
             if (hasUsdRateForSymbol(c)) {
                 targetCurrency = c;
+                const QString tail = m.captured(2).trimmed();
                 expr = expr.left(m.capturedStart()).trimmed();
+                if (expr.isEmpty())
+                    return false;
+                if (!tail.isEmpty())
+                    expr += QLatin1Char(' ') + tail;
             }
         }
     }
@@ -1147,6 +1155,8 @@ bool QalcBridge::tryEvaluateCurrencyExpr(const QString &rawExpr,
     *outResult = outputCurrency + QLatin1Char(' ') + smartFormat(total, m_decimalPlaces);
     if (outCurrency)
         *outCurrency = outputCurrency;
+    if (outValue)
+        *outValue = total;
     return true;
 }
 
@@ -1334,7 +1344,33 @@ QList<LineResult> QalcBridge::evaluateDocument(const QString &source,
         // Must run before libqalculate to prevent it from choosing an arbitrary output unit.
         {
             QString currResult, currTag;
-            if (tryEvaluateCurrencyExpr(line.trimmed(), &currResult, &currTag)) {
+            bool currencyHandled = tryEvaluateCurrencyExpr(line.trimmed(), &currResult, &currTag);
+
+            // A conversion followed by more arithmetic that the evaluator above
+            // does not cover ("2100 EUR to AED * 2", "... to AED + 10%",
+            // "(2100 EUR to AED) + 150"): libqalculate reads everything after
+            // "to" as the target unit, so convert first and continue the line
+            // from the converted amount ("AED 10500 * 2").
+            if (!currencyHandled) {
+                static QRegularExpression conversionThenMathRx(
+                    "^(\\(?)\\s*(.+?\\s+(?:to|in)\\s+[A-Za-z]{2,5})\\s*(\\)?)\\s*([-+*/].+)$",
+                    QRegularExpression::CaseInsensitiveOption);
+                const auto cm = conversionThenMathRx.match(line.trimmed());
+                QString convResult, convTag;
+                double convValue = 0.0;
+                if (cm.hasMatch()
+                        && cm.captured(1).isEmpty() == cm.captured(3).isEmpty()
+                        && tryEvaluateCurrencyExpr(cm.captured(2), &convResult, &convTag, &convValue)
+                        && !convTag.isEmpty()
+                        && convValue >= 0.0) {
+                    // The unrounded amount, not the displayed one.
+                    line = convTag + QLatin1Char(' ') + QString::number(convValue, 'f', 10)
+                           + QLatin1Char(' ') + cm.captured(4);
+                    currencyHandled = tryEvaluateCurrencyExpr(line.trimmed(), &currResult, &currTag);
+                }
+            }
+
+            if (currencyHandled) {
                 res.ok = true;
                 res.result = currResult;
                 res.hasNumericValue = parseDisplayNumber(currResult, &res.numericValue);

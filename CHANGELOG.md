@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.89 - 2026-12-02
+
+### Fix
+
+- **Arithmetic after a currency conversion.** `2100 EUR to AED +150` printed an unsimplified formula, because everything after `to` was handed to libqalculate as the target unit. The line is now converted first and the rest is applied to the converted amount, as in Numi: `+150` adds 150 AED, and `* 2`, `/ 4`, `+ 10%`, another currency (`- 150 USD`) and the bracketed form `(2100 EUR to AED) + 150` work the same way. Before, `2100 EUR to AED * 2` silently ignored the `* 2`.
+
 ## 0.1.88 - 2026-10-06
 
 ### Fix

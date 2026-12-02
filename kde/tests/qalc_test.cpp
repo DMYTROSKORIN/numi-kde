@@ -613,6 +613,25 @@ static void runSuite(QalcBridge &bridge) {
               QString("%1 (%2)").arg(r.result, QString::number(r.numericValue)), "USD 125");
     }
     {
+        // Arithmetic after a conversion applies to the converted amount; a plain
+        // number counts in the target currency (2100 EUR = 10,500 AED at fixture rates).
+        struct Case { const char *expr; const char *text; double value; };
+        const Case cases[] = {
+            {"2100 EUR to AED +150",      "AED 10,650", 10650.0},
+            {"2100 EUR to AED - 150 USD", "AED 9,900",  9900.0},
+            {"2100 EUR to AED * 2",       "AED 21,000", 21000.0},
+            {"2100 EUR to AED + 10%",     "AED 11,550", 11550.0},
+            {"(2100 EUR to AED) + 150",   "AED 10,650", 10650.0},
+        };
+        for (const Case &c : cases) {
+            auto r = eval(c.expr);
+            check(qPrintable(QStringLiteral("conversion then arithmetic: %1").arg(c.expr)),
+                  r.ok && r.result == c.text && r.hasNumericValue
+                      && qAbs(r.numericValue - c.value) < 1e-6 && r.totalKey == "AED",
+                  QString("%1 (%2, %3)").arg(r.result, QString::number(r.numericValue), r.totalKey), c.text);
+        }
+    }
+    {
         // No conversion word, libqalculate prints the currency itself: the row must
         // still expose its value and be keyed by the printed currency (Total footer).
         auto r = eval("USD 100 + 2%");
