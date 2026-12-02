@@ -44,6 +44,11 @@
     <color type="primary" scheme_preference="dark">#22242a</color>
   </branding>
   <releases>
+    <release version="0.1.91" date="2026-12-02">
+      <description>
+        <p>A variable named like a unit ("h = 5") no longer breaks that unit, temperature variables keep their scale ("c to F"), and conversions in brackets accept arithmetic inside ("2 * (3 km to m + 1) + 1").</p>
+      </description>
+    </release>
     <release version="0.1.90" date="2026-12-02">
       <description>
         <p>Conversions work inside a line ("2 * (3 km to m) + 1"), temperatures can be assigned to variables ("c = 100 F to C"), and "255 to hex" shows 0xFF.</p>

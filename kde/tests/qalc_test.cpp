@@ -741,6 +741,33 @@ static void runSuite(QalcBridge &bridge) {
             check("negative mixed-unit display exposes the real value",
                   negative.ok && negative.hasNumericValue && qAbs(negative.numericValue + 1.5) < 1e-9,
                   QString("%1 (%2)").arg(negative.result, QString::number(negative.numericValue)), "-1 h - 30 min (-1.5)");
+            bridge.setDecimalPlaces(2);
+            auto temps = bridge.evaluateDocument(
+                "c = 100 F to C\nc to F\nc to K\nc * 2\nd = c to F\nd to K\nc = 5\nc + 1\n2 * (100 F to C)\n(100 F to C) + (50 F to C)");
+            const QStringList tempsExpected = {"37.78 °C", "100 °F", "310.93 K", "75.56 °C", "100 °F", "310.93 K",
+                                               "5", "6", "75.56 °C", "47.78 °C"};
+            QStringList tempsGot;
+            for (const auto &line : temps)
+                tempsGot << line.result;
+            check("a variable keeps its temperature scale; temperature brackets inside a line",
+                  tempsGot == tempsExpected, tempsGot.join(" | "),
+                  "37.78 °C | 100 °F | 310.93 K | 75.56 °C | 100 °F | 310.93 K | 5 | 6 | 75.56 °C | 47.78 °C");
+            auto shadow = bridge.evaluateDocument("h = 5\nm = 4\nh * m\n90 minutes to hours\n60 km/h to m/s\n5 km to m");
+            check("a variable named like a unit leaves the unit usable where only a unit fits",
+                  shadow.size() == 6 && shadow[2].result == "20" && shadow[3].result == "1 h + 30 min"
+                      && shadow[4].result == "16.67 m/s" && shadow[5].result == "5,000 m",
+                  shadow.size() == 6 ? shadow[2].result + " | " + shadow[3].result + " | " + shadow[4].result + " | " + shadow[5].result : QString(),
+                  "20 | 1 h + 30 min | 16.67 m/s | 5,000 m");
+            auto innerTail = eval("2 * (3 km to m + 1) + 1");
+            check("arithmetic after a conversion inside a bracket",
+                  innerTail.ok && innerTail.result == "6,003 m", innerTail.result, "6,003 m");
+            auto innerMoney = eval("2 * (100 USD to EUR + 5) + 1");
+            check("arithmetic after a currency conversion inside a bracket",
+                  innerMoney.ok && innerMoney.result == "EUR 171", innerMoney.result, "EUR 171");
+            auto inches = eval("1 km to m + 5 in");
+            check("a line may end in inches",
+                  inches.ok && inches.result == "1,000.13 m", inches.result, "1,000.13 m");
+            bridge.setDecimalPlaces(0);
             auto typo = eval("1 km to m + 5 5");
             check("malformed unit tail is not evaluated as a number", typo.result != "1,055 m", typo.result, "not 1,055 m");
         }

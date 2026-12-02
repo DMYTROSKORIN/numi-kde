@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.91 - 2026-12-02
+
+### Fix
+
+- **A variable named like a unit no longer breaks the unit.** With `h = 5` in the document, `2 hours + 30 minutes` showed an error, `90 minutes to hours` a meaningless formula, and with `m = 4` the line `5 km to m` gave `20,000`. The bare name is still your variable (`h * 2` → `10`), and the unit keeps working where only a unit fits: other spellings (`hours`), the target of a conversion (`5 km to m`), compound units (`60 km/h to m/s`).
+- **Temperature variables keep their scale.** After `c = 100 F to C` the line `c to F` showed `37.78 F`; it now shows `100 °F`, `c to K` → `310.93 K`, and `c`, `c + 5`, `c * 2` show the result in °C.
+- **Temperature conversions inside a line.** `2 * (100 F to C)` showed `200 C/V` and `(100 F to C) + (50 F to C)` a formula; they now give `75.56 °C` and `47.78 °C`.
+- **Arithmetic inside a bracketed conversion.** `2 * (3 km to m + 1) + 1` → `6,003 m` (was `6,000 m + 2`), `2 * (100 USD to EUR + 5) + 1` adds the 5 and the 1 in EUR.
+- **A line may end in inches.** `5 in`, `5 ft + 3 in` and `1 km to m + 5 in` showed nothing, because the trailing `in` was taken for an unfinished conversion.
+
 ## 0.1.90 - 2026-12-02
 
 ### Fix
