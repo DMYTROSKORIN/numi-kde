@@ -752,6 +752,14 @@ static void runSuite(QalcBridge &bridge) {
             check("a variable keeps its temperature scale; temperature brackets inside a line",
                   tempsGot == tempsExpected, tempsGot.join(" | "),
                   "37.78 °C | 100 °F | 310.93 K | 75.56 °C | 100 °F | 310.93 K | 5 | 6 | 75.56 °C | 47.78 °C");
+            auto scaleNamed = bridge.evaluateDocument("C = 100 F to C\n100 C to F\n100  C to F\n100\tC to F\nC to F");
+            check("a temperature variable named like a scale leaves literal conversions alone, whatever the spacing",
+                  scaleNamed.size() == 5 && scaleNamed[1].result == "212 °F" && scaleNamed[2].result == "212 °F"
+                      && scaleNamed[3].result == "212 °F" && scaleNamed[4].result == "100 °F",
+                  scaleNamed.size() == 5 ? scaleNamed[1].result + " | " + scaleNamed[2].result + " | "
+                                               + scaleNamed[3].result + " | " + scaleNamed[4].result
+                                         : QString(),
+                  "212 °F | 212 °F | 212 °F | 100 °F");
             auto shadow = bridge.evaluateDocument("h = 5\nm = 4\nh * m\n90 minutes to hours\n60 km/h to m/s\n5 km to m");
             check("a variable named like a unit leaves the unit usable where only a unit fits",
                   shadow.size() == 6 && shadow[2].result == "20" && shadow[3].result == "1 h + 30 min"

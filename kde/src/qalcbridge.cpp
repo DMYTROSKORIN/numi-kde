@@ -1941,13 +1941,19 @@ QList<LineResult> QalcBridge::evaluateDocument(const QString &source,
             // "c to F": the variable stands for its temperature. One pass over the
             // text; a name after a number is the scale itself ("100 C to F").
             const QRegularExpression convertedRx(
-                QStringLiteral("(?<![\\p{L}\\d_°º])(?<!\\d\\s)(%1)(?=\\s+(?i:to)\\s+[°º]?(?i:[CFK])(?![\\p{L}\\d_]))").arg(anyName),
+                QStringLiteral("(?<![\\p{L}\\d_°º])(%1)(?=\\s+(?i:to)\\s+[°º]?(?i:[CFK])(?![\\p{L}\\d_]))").arg(anyName),
                 QRegularExpression::UseUnicodePropertiesOption);
             QString expanded;
             qsizetype last = 0;
             auto it = convertedRx.globalMatch(trimmedText);
             while (it.hasNext()) {
                 const auto match = it.next();
+                // After a number, with any whitespace between, the name is the scale itself.
+                qsizetype before = match.capturedStart() - 1;
+                while (before >= 0 && trimmedText.at(before).isSpace())
+                    --before;
+                if (before >= 0 && before < match.capturedStart() - 1 && trimmedText.at(before).isDigit())
+                    continue;
                 expanded += trimmedText.mid(last, match.capturedStart() - last)
                             + QString::number(m_varNumericValue.value(match.captured(1)), 'g', 15)
                             + QLatin1Char(' ') + temperatureVars.value(match.captured(1));
