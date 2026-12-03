@@ -147,8 +147,11 @@ line stays below the GUI watchdog; `numericTail` rejects malformed tails instead
 Conversions inside a line (`2 * (3 km to m) + 1`, `2 * (100 USD to EUR) + 1`) go through `tryCurrencyBracketMath`
 and `resolveBracketedConversions`; `adoptPlainNumbers` counts plain numbers in the target unit on the MathStructure.
 `tryTemperatureExpression` (single-letter C/F/K) and `tryBaseConversion` (`255 to hex`) serve both plain lines and
-the right side of an assignment. A user variable named like a unit (`h`, `bin`) shadows it — keep such names out of
-golden documents.
+the right side of an assignment; a variable assigned from the shorthand is remembered in `temperatureVars` with its
+scale. A user variable named like a unit (`h`, `m`, `km`) is stored in libqalculate as `nv_<name>` so the unit itself
+stays intact; `substituteVars` maps the bare word to it except where only a unit fits (conversion target, compound
+unit, `°C`, function call). A golden document that defines such a variable changes the meaning of the bare word for
+all its lines — keep those in `unit-named-variables.numi`.
 
 Number formatting (`smartFormat`): half-away-from-zero rounding; scientific notation for ≥ 1e15 and for non-zero
 values that would show as 0 at the chosen precision (never at 0 decimals); complex results printed by libqalculate.
