@@ -29,10 +29,17 @@
   <screenshots>
     <screenshot type="default">
       <caption>Inline help and live results next to each line</caption>
-      <image>https://raw.githubusercontent.com/DMYTROSKORIN/numi-kde/main/docs/screenshot.png</image>
+      <image>https://raw.githubusercontent.com/DMYTROSKORIN/numi-kde/v0.1.91/docs/screenshot.png</image>
     </screenshot>
   </screenshots>
   <content_rating type="oars-1.1"/>
+  <supports>
+    <control>keyboard</control>
+    <control>pointing</control>
+  </supports>
+  <requires>
+    <display_length compare="ge">360</display_length>
+  </requires>
   <keywords>
     <keyword>calculator</keyword>
     <keyword>units</keyword>

@@ -8,6 +8,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QProcess>
+#include <QScopeGuard>
 
 #ifndef NUMI_KDE_LIBEXECDIR
 #define NUMI_KDE_LIBEXECDIR "/usr/libexec"
@@ -158,8 +159,12 @@ void EngineClient::evaluate(quint64 generation, const QString &source)
         return;
     }
 
-    // Older documents are obsolete: tell the engine so it stops early.
+    // Older documents are obsolete: tell the engine so it stops early. One
+    // cancel per job is enough; resending it on every keystroke made the
+    // message count grow with the square of the typing burst.
     for (auto it = m_inflight.begin(); it != m_inflight.end(); ++it) {
+        if (it->cancelSent) continue;
+        it->cancelSent = true;
         sendMessage({{QStringLiteral("op"), QStringLiteral("cancel")},
                      {QStringLiteral("id"), qint64(m_nextId++)},
                      {QStringLiteral("target"), it.key()}});
@@ -237,11 +242,26 @@ void EngineClient::dispatch(const QJsonObject &m)
         // cancelled: superseded on purpose, nothing to report
         return;
     }
-    m_syncReplies.insert(id, m);   // consumed by waitForReply()
+    // Only a reply somebody is waiting for is kept (consumed by waitForReply()).
+    // Acknowledgements of cancel/configure and replies that arrive after their
+    // sync timeout are dropped; keeping them grew the map with every keystroke.
+    if (m_awaiting.contains(id))
+        m_syncReplies.insert(id, m);
+}
+
+qint64 EngineClient::sendSync(QJsonObject message)
+{
+    const qint64 id = m_nextId++;
+    message.insert(QStringLiteral("id"), id);
+    m_awaiting.insert(id);
+    sendMessage(message);
+    return id;
 }
 
 std::optional<QJsonObject> EngineClient::waitForReply(qint64 id, int timeoutMs)
 {
+    // Whatever happens below, nobody waits for this id any more.
+    const auto done = qScopeGuard([this, id]() { m_awaiting.remove(id); });
     QElapsedTimer t;
     t.start();
     while (isRunning()) {
@@ -263,8 +283,7 @@ std::optional<QJsonObject> EngineClient::waitForReply(qint64 id, int timeoutMs)
 QStringList EngineClient::completions(const QString &context)
 {
     if (!isRunning() && !start()) return {};
-    const qint64 id = m_nextId++;
-    sendMessage({{QStringLiteral("op"), QStringLiteral("completions")}, {QStringLiteral("id"), id}, {QStringLiteral("context"), context}});
+    const qint64 id = sendSync({{QStringLiteral("op"), QStringLiteral("completions")}, {QStringLiteral("context"), context}});
     const auto reply = waitForReply(id, kSyncTimeoutMs);
     if (!reply) return {};
     QStringList items;
@@ -275,8 +294,7 @@ QStringList EngineClient::completions(const QString &context)
 QString EngineClient::completion(const QString &prefix)
 {
     if (!isRunning() && !start()) return prefix;
-    const qint64 id = m_nextId++;
-    sendMessage({{QStringLiteral("op"), QStringLiteral("completion")}, {QStringLiteral("id"), id}, {QStringLiteral("prefix"), prefix}});
+    const qint64 id = sendSync({{QStringLiteral("op"), QStringLiteral("completion")}, {QStringLiteral("prefix"), prefix}});
     const auto reply = waitForReply(id, kSyncTimeoutMs);
     return reply ? reply->value(QStringLiteral("value")).toString() : prefix;
 }
@@ -284,8 +302,7 @@ QString EngineClient::completion(const QString &prefix)
 QString EngineClient::highlight(const QString &line)
 {
     if (!isRunning() && !start()) return line.toHtmlEscaped();
-    const qint64 id = m_nextId++;
-    sendMessage({{QStringLiteral("op"), QStringLiteral("highlight")}, {QStringLiteral("id"), id}, {QStringLiteral("line"), line}});
+    const qint64 id = sendSync({{QStringLiteral("op"), QStringLiteral("highlight")}, {QStringLiteral("line"), line}});
     const auto reply = waitForReply(id, kSyncTimeoutMs);
     return reply ? reply->value(QStringLiteral("html")).toString() : line.toHtmlEscaped();
 }

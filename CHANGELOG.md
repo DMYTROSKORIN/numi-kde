@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+### Fix
+
+- **The engine no longer crashes after `x = 5`.** Assigning to a name libqalculate defines itself (the unknowns `x`, `y`, `z`, constants such as `e`) replaced its global object, and the next document using `sum`, `integrate`, `solve` or `diff` over `x` crashed the calculation engine; the line was then shown as an error and `x` stayed unknown until a restart. Such a variable now lives under an internal name, as unit-named variables already do: `x = 5` then `sum(x^2, 1, 10, x)` → `385`, `y = 2` then `sum(y^2, 1, 3, y)` → `14`, `e = 3` leaves the constant `e` intact for other documents.
+- **No memory growth while typing.** The engine's acknowledgements of `cancel`/`configure` (and sync replies arriving after their timeout) were kept by the window process forever, about one per keystroke on a long document; they are now dropped, and each superseded document is cancelled once instead of on every keystroke.
+- **Hidden window gives memory back.** On hide the window releases its scene-graph resources and the heap is trimmed a second later.
+- **The package survives Qt updates.** The RPM no longer requires `libQt6Qml.so.6(Qt_6.11_PRIVATE_API)`: QML is shipped as byte code instead of generated C++, so a Qt 6.12 update in Fedora neither blocks dnf nor makes Numi-KDE uninstallable. Every release is install-tested on Fedora 44 and 45 before it is published.
+- **Your global shortcut is kept.** A shortcut changed in System Settings → Shortcuts was reset to Numi-KDE's own copy at every start. System Settings is now the source of truth, changes there are picked up while the app runs, and picking a shortcut that another app uses no longer asks twice.
+- **Hardened binaries and a cleaner RPM.** Built like Fedora's own packages: PIE, full RELRO, CET and FORTIFY, stripped; `1.fc44`-style release, `LICENSE` as `%license`, no longer owns system directories such as `/usr/share/icons/hicolor` or `/usr/share/kwin/scripts`, not relocatable, real file dates.
+- **Building with semgrep installed works.** semgrep is no longer part of the default build; a crashing semgrep (`semgrep-core exited with -11`) only prints a warning in the commit hook, rule findings still block.
+- **`uninstall.sh --purge`** also removes the two KWin rules, the global shortcut entry and the rates cache. KWin rules are no longer written outside Wayland.
+- Settings window: every control has a name for screen readers; the update restart no longer depends on timing; deprecated `KConfig::sync()` replaced; AppStream metadata lists keyboard and pointer support and pins the screenshot to a tag.
+- **Numbers in German, Spanish and Russian locales.** `0.001` showed `1` and `3.141 * 2` showed `6282`, because every three digits after a point were taken for a thousands group. One rule now applies to every kind of line and every locale: a point is a decimal sign, a comma between digits is one too (`1,5 + 1` → `2.5`, `x = 2,5` stores 2.5 instead of silently storing 2), and only unambiguous groups are thousands (`1,000`, `1.000.000`, `1.000,5`, `1,000.5`). Commas inside a function call separate its arguments (`max(10,200,300)` → `300`, was `10,200,300`); with a decimal comma use `;` (`max(1,5; 2)`).
+- **`X% of Y` inside a line.** Everything left of the percent was dropped: `5 + 20% of 50` gave `10`, `-20% of 50` gave `10`. Only the fragment is replaced now (`15`, `-10`), also several times in a line (`50% of 80 + 10% of 20` → `42`). New: `5% on 200` → `210`, `5% off 200` → `190`, `50 as a % of 200` → `25%`.
+- **`in` and `as` convert.** `1 km in m` showed `25.4 m^3` (inches) and `1 km as m` attoseconds; both now give `1,000 m`. `1 ft to in` and `12 cm to in` showed nothing.
+- **The Total sums exact amounts.** Three rows of `10 EUR / 3` totalled `9.999`, three rows of `2/3 EUR` at 0 decimals `3`; now `10` and `2`. The footer names its currency or unit (`Total: EUR 136`), sums compatible units (`5 km` + `300 m` → `5.3 km`), and no longer counts a variable's own line again where the variable is used (`price = 100` / `price * 2` → `200`).
+- **Results libqalculate could not simplify are errors.** `5/(2-2)`, `5 mod 0`, `1/0 m` (division by zero), `1 m + 1 s`, and words it split into units (`2 multiplied by 3` showed an interval of yoctounits) no longer pass for answers. `100 EUR * 3 - 50` → `EUR 250`.
+- **Money variables keep their currency.** After `price = 100 EUR`, `price * 2` → `EUR 200` and `price - 10%` → `EUR 90` (were plain numbers in the wrong Total group); `10% of 100 USD` is keyed USD.
+- **Temperatures.** `1e2 C to F`, `100 C to F to K`, `100 degC to degF`, `100 fahrenheit to celsius` work; `(20 °C - 10 °C) to °F` is a difference (`18 °F`); `oC` is shown as `°C`.
+- **Explicit targets stay in that unit.** `90 min to h` → `1.5 h`, `1 kg to lb` → `2.205 lb` (were `1 h + 30 min`, `2 lb + 3.274 oz`); `1.5 h` keeps its value in the Total.
+- **A variable named like a unit** (`m = 5`) no longer turns `10 m to cm` into `5,000 cm`: right after a number in a conversion the word is the unit.
+- **Rounding.** Results are rounded from libqalculate's exact value (`(86.67 * 25525 + 34)^2` → `…653.063`, was `.062`); `1.4999999995` no longer rounds up to `2` at 0 decimals; `0.0005` at 3 decimals is `0.001`, not `5e-4`.
+- **Dates.** `31.12.99` is 1999 (two-digit years within 20 years ahead are this century); spans chain (`31.01.2024 + 1 month + 1 day`); business days (`01.01.2024 + 10 business days` → `15.01.2024`); other date arithmetic is an error instead of nonsense.
+- **Smaller things.** `log(100)` is the decimal logarithm (`2`; `ln` is natural); `€100`, `$100 + $50`, `100 € to $`; `6 divided by 2`, `2 x 3`; `10 sec` (was secant); `5'10" to cm`; `2^53 to hex` and `2.5 to hex` (`0x2.8`); clock times `12:30`, `9:15 + 45 min`, `17:00 - 8:30`; complex roots without `interval(…)`.
+
 ### Performance
 
 - **Idle window no longer burns CPU.** The cursor blinked through an endless animation that kept Qt Quick rendering about 40 frames per second while the window was open (1.8 % CPU, 123 wakeups/s idle). It now blinks like the Breeze cursor, at the system rate, and stops when the editor loses focus.

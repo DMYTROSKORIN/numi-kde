@@ -61,6 +61,9 @@ public:
     /// Test hook: asks the engine to abort() itself so crash recovery can be exercised.
     void debugCrashEngine();
 
+    /// Test hook: buffered sync replies and awaited ids (both must stay bounded).
+    qsizetype pendingSyncReplies() const { return m_syncReplies.size() + m_awaiting.size(); }
+
 signals:
     void evaluated(quint64 generation, const QList<LineResult> &lines);
     void ratesUpdated();
@@ -72,6 +75,7 @@ private:
         quint64 generation = 0;
         QStringList lines;      // source split by '\n', for partial results
         int progressed = -1;    // index of the last finished line
+        bool cancelSent = false;
     };
 
     void startProcess();
@@ -79,6 +83,7 @@ private:
     void sendMessage(const QJsonObject &message);
     void readAvailable();
     void dispatch(const QJsonObject &message);
+    qint64 sendSync(QJsonObject message);   // assigns the id and marks it as awaited
     std::optional<QJsonObject> waitForReply(qint64 id, int timeoutMs);
     void onWatchdog();
     void onProcessFinished(int exitCode, int exitStatus);
@@ -89,7 +94,8 @@ private:
     QByteArray m_buffer;
     qint64 m_nextId = 1;
     QHash<qint64, Job> m_inflight;       // request id → job (generation inside)
-    QHash<qint64, QJsonObject> m_syncReplies;
+    QHash<qint64, QJsonObject> m_syncReplies;   // only ids in m_awaiting
+    QSet<qint64> m_awaiting;                     // sync requests still being waited for
     QSet<QString> m_poisonedLines;
     QTimer m_watchdog;
     int m_watchdogMs = 6000;

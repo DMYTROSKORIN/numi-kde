@@ -68,7 +68,7 @@ private slots:
     void onCryptoReply(QNetworkReply *reply);
 
 private:
-    QString convertCurrencyExpression(const QString &expression, bool *converted) const;
+    QString convertCurrencyExpression(const QString &expression, bool *converted, double *outValue = nullptr) const;
     bool tryEvaluateCurrencyExpr(const QString &expr, QString *outResult, QString *outCurrency,
                                  double *outValue = nullptr) const;
     double usdRateForSymbol(const QString &symbol, bool *ok) const;

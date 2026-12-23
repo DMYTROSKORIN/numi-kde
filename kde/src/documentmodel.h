@@ -20,6 +20,8 @@ class DocumentModel : public QAbstractListModel
     Q_PROPERTY(int decimalPlaces READ decimalPlaces WRITE setDecimalPlaces NOTIFY decimalPlacesChanged)
     Q_PROPERTY(QString defaultCurrency READ defaultCurrency WRITE setDefaultCurrency NOTIFY defaultCurrencyChanged)
     Q_PROPERTY(double total READ total NOTIFY linesChanged)
+    /// Currency code or unit of the Total ("EUR", "km"); empty for plain numbers.
+    Q_PROPERTY(QString totalUnit READ totalUnit NOTIFY linesChanged)
     Q_PROPERTY(bool autostart READ autostart WRITE setAutostart NOTIFY autostartChanged)
     Q_PROPERTY(int networkStatus READ networkStatus NOTIFY networkStatusChanged)
     Q_PROPERTY(bool isWayland READ isWayland CONSTANT)
@@ -49,6 +51,7 @@ public:
     QString defaultCurrency() const;
     void setDefaultCurrency(const QString &currency);
     double total() const;
+    QString totalUnit() const;
     bool autostart() const;
     void setAutostart(bool enable);
     int networkStatus() const;
@@ -100,6 +103,7 @@ private:
     int m_decimalPlaces = 3;
     QString m_defaultCurrency = QStringLiteral("USD");
     double m_total = 0.0;
+    QString m_totalUnit;
     bool m_keepAbove = true;
     QTimer *m_debounceTimer;
     quint64 m_evalGeneration = 0;

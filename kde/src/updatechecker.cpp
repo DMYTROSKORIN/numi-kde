@@ -1,5 +1,6 @@
 #include "updatechecker.h"
 
+#include <QDBusConnection>
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QFile>
@@ -229,6 +230,11 @@ void UpdateChecker::restartApp()
     QString exe = QStandardPaths::findExecutable(QStringLiteral("numi-kde"));
     if (exe.isEmpty())
         exe = QCoreApplication::applicationFilePath();
+
+    // Give up the single-instance D-Bus name first. The new copy registers it
+    // with KDBusService::Unique and exits at once while we still own it; it
+    // only worked because we usually released it within ~30 ms of quit().
+    QDBusConnection::sessionBus().unregisterService(QStringLiteral(NUMI_KDE_APP_ID));
 
     // Always come back hidden: the update was applied in the background and
     // the user has not asked for the window.

@@ -99,6 +99,7 @@ void DocumentModel::setSource(const QString &source)
         m_resultCount = 0; // Don't count /help as a result
         m_total = 0.0;
         m_hasTotal = false;
+        m_totalUnit.clear();
         endResetModel();
         emit linesChanged();
         return;
@@ -119,6 +120,7 @@ bool DocumentModel::hasTotal() const { return m_hasTotal; }
 QVariantList DocumentModel::history() const { return m_history; }
 int DocumentModel::decimalPlaces() const { return m_decimalPlaces; }
 double DocumentModel::total() const { return m_total; }
+QString DocumentModel::totalUnit() const { return m_totalUnit; }
 
 void DocumentModel::setDecimalPlaces(int places)
 {
@@ -322,7 +324,9 @@ QString DocumentModel::highlightExample(const QString &line) const
 void DocumentModel::setKeepAbove(bool above)
 {
     m_keepAbove = above;
-    if (applyKWinRules(above))
+    // KWin rules are the Wayland mechanism only; on X11 (and offscreen) the
+    // window state below is enough and kwinrulesrc must stay untouched.
+    if (KWindowSystem::isPlatformWayland() && applyKWinRules(above))
         KWinRuleManager::reloadKWin();
 
     for (QWindow *win : qApp->allWindows()) {
@@ -397,6 +401,7 @@ void DocumentModel::onEvaluated(quint64 generation, const QList<LineResult> &qal
     m_resultCount = 0;
     m_total = 0.0;
     m_hasTotal = false;
+    m_totalUnit.clear();
     QHash<QString, QPair<int, double>> typedTotals;   // currency / unit code → (rows, sum)
     int plainRows = 0;
     double plainSum = 0.0;
@@ -430,6 +435,7 @@ void DocumentModel::onEvaluated(quint64 generation, const QList<LineResult> &qal
             const auto entry = typedTotals.cbegin().value();
             rows += entry.first;
             sum += entry.second;
+            m_totalUnit = typedTotals.cbegin().key();
         }
         if (rows >= 1) {
             m_total = sum;
