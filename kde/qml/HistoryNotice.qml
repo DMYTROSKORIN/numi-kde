@@ -94,6 +94,7 @@ Rectangle {
             icon.name: "dialog-close"
             icon.color: notice.pal("numiMuted", "#6b6d76")
             text: qsTr("Dismiss")
+            Accessible.name: text
             display: Controls.AbstractButton.IconOnly
             Controls.ToolTip.visible: hovered
             Controls.ToolTip.text: text

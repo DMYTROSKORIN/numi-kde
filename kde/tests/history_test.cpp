@@ -372,7 +372,7 @@ void runPaneTests()
     MockHistoryHost host(&h);
 
     QQuickView view;
-    view.rootContext()->setContextProperty("documentModel", &host);
+    view.setInitialProperties({{QStringLiteral("documentModel"), QVariant::fromValue(static_cast<QObject *>(&host))}});
     view.setSource(QUrl::fromLocalFile(QStringLiteral(NUMI_KDE_QML_DIR "/HistoryPane.qml")));
     view.setResizeMode(QQuickView::SizeRootObjectToView);
     view.resize(300, 480);
@@ -393,6 +393,29 @@ void runPaneTests()
     check("HistoryPane lists every document and focuses search (audit #12)",
           list && list->property("count").toInt() == 3 && search && search->hasActiveFocus(),
           list ? list->property("count").toString() : "no list", "3");
+
+    {
+        // Every visible button of the drawer (pin and delete of the selected row, clear) has a spoken name.
+        QStringList unnamed;
+        int buttons = 0;
+        // Delegates have only a visual parent: walk the item tree.
+        QList<QQuickItem *> pending{root};
+        while (!pending.isEmpty()) {
+            QQuickItem *item = pending.takeLast();
+            pending << item->childItems();
+            if (!item->inherits("QQuickAbstractButton") || !item->isVisible()) continue;
+            ++buttons;
+            QString name;
+            for (QObject *child : item->children())
+                if (qstrcmp(child->metaObject()->className(), "QQuickAccessibleAttached") == 0)
+                    name = child->property("name").toString();
+            if (name.trimmed().isEmpty()) unnamed << item->property("text").toString();
+        }
+        check("HistoryPane: every visible button has an Accessible.name (audit kde-compat #10)",
+              buttons >= 3 && unnamed.isEmpty(),
+              QString::number(buttons) + " buttons, unnamed: " + unnamed.join(", "), ">= 3 buttons, unnamed: ");
+    }
+
 
     for (const char ch : {'r', 'e', 'n', 't'})
         QTest::keyClick(&view, ch);

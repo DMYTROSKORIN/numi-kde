@@ -290,6 +290,22 @@ add_test(NAME uninstall-purge COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/she
 set_tests_properties(qalc-math documentmodel editor-keyhandlers kwinrules kwinscript-dbus kde-integration golden engine-stress engine-process history
   PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+# qmllint must stay at 0 warnings (audit 2026-12-23 kde-compat #9): no context
+# properties, required properties for delegate roles, no untyped Window.window.*.
+# qmllint ships with qt6-qtdeclarative-devel; the test is skipped without it.
+if(TARGET Qt6::qmllint)
+  set(NUMI_KDE_QMLLINT "$<TARGET_FILE:Qt6::qmllint>")
+else()
+  find_program(NUMI_KDE_QMLLINT NAMES qmllint qmllint-qt6
+    HINTS "${QT6_INSTALL_PREFIX}/${QT6_INSTALL_BINS}" /usr/lib64/qt6/bin /usr/lib/qt6/bin)
+endif()
+if(NUMI_KDE_QMLLINT)
+  file(GLOB NUMI_KDE_QML_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/qml/*.qml")
+  add_test(NAME qmllint COMMAND ${NUMI_KDE_QMLLINT} --max-warnings 0 ${NUMI_KDE_QML_SOURCES})
+else()
+  message(STATUS "qmllint not found: the qmllint test is not registered")
+endif()
+
 # ── Packaging ────────────────────────────────────────────────────────────────
 set(CPACK_PACKAGE_NAME "numi-kde")
 set(CPACK_PACKAGE_VENDOR "DMYTRO SKORIN")

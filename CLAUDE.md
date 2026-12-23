@@ -16,7 +16,7 @@ It describes architecture, conventions, and workflow. Read it fully before makin
   dbus-run-session -- ctest --test-dir kde/build --output-on-failure --timeout 300
   ```
   Suites: `qalc`, `documentmodel`, `editor`, `kwinrules` (+ window memory), `kwinscript` (+ D-Bus contract),
-  `integration` (global shortcut policy, settings accessibility), `golden`, `golden-de_DE`/`golden-es_ES`/`golden-ru_RU`
+  `integration` (global shortcut policy, settings accessibility), `qmllint` (0 warnings), `golden`, `golden-de_DE`/`golden-es_ES`/`golden-ru_RU`
   (`numi-kde-tests locale <xx_YY>.UTF-8`, documents in `kde/tests/fixtures/golden-locale/<xx_YY>/`, skipped when the
   locale is not installed), `stress`, `engine`, `history`, and the shell tests `kde/tests/shell/test-install-helper.sh`,
   `test-check-semgrep.sh`, `test-uninstall-purge.sh`.
@@ -143,6 +143,12 @@ DocumentModel → EngineClient ── JSON lines ──▶ EngineServer → one-
 | `ResultsPane.qml` | Result column synced to the editor Flickable; click copies; tooltip with the error explanation |
 | `SettingsWindow.qml` / `SettingsPane.qml` | Native settings window: always on top, autostart, separator, Esc hides, auto-install updates, font/result width/decimals, default currency, `KeySequenceItem` hotkey, version link |
 | `HistoryPane.qml` / `HistoryNotice.qml` | History drawer (search, sections, pin/delete, keyboard, empty state, confirm + undo) and the inline "Undo"/"Go back" message |
+
+No context properties: `main.cpp` hands `documentModel`, `shortcutManager`, `updateChecker` to `Main.qml` via
+`engine.setInitialProperties`; components receive them (and `appWindow` instead of `Window.window.*`) as
+`required property var`, delegates declare their roles as required properties (`pragma ComponentBehavior: Bound`).
+QML tests inject mocks with `QQuickView::setInitialProperties`. `qmllint` stays at 0 warnings (ctest `qmllint`);
+every control needs an `Accessible.name`, glyph buttons a tooltip too.
 
 ### Calculation Flow
 
@@ -302,7 +308,8 @@ Runs **after** the PR is merged into `main`.
 | `golden` | whole documents line-by-line vs `.expected` (rounding, scientific, complex, dates, unicode vars, units, time, totals, sum/product, edge cases, `math-audit.numi`) | `tests/fixtures/golden/` |
 | `golden-<locale>` | number input/output under `de_DE`, `es_ES`, `ru_RU` (decimal comma, groups, function arguments) | `tests/fixtures/golden-locale/` |
 | `documentmodel` | model roles, totals, history, autostart + migration — through the real engine process | `tests/qalc_test.cpp` |
-| `editor` | QML key handlers (Tab completion, Esc) in a QQuickView with a mock model | `tests/qalc_test.cpp` |
+| `editor` | QML key handlers (Tab completion, Esc) in a QQuickView with a mock model; `Main.qml` loaded with initial properties, accessible names of the window buttons, editor and results | `tests/qalc_test.cpp` |
+| `qmllint` | `qmllint --max-warnings 0` over `kde/qml/*.qml` (skipped when qmllint is not installed) | `kde/CMakeLists.txt` |
 | `kwinrules` | KConfig rule writing in KWin 6 format, legacy cleanup; `WindowMemory` storage | `tests/qalc_test.cpp` |
 | `kwinscript` | KWin script in QJSEngine with mocked `workspace`/`callDBus`; D-Bus service/path/interface contract incl. live round trip (needs a session bus) | `tests/qalc_test.cpp` |
 | `stress` | in-process QalcBridge: cancel skips remaining lines; snapshot completions + cancel hammered while evaluating; run under TSAN in CI. Leaks its engine and exits via `_Exit` on purpose | `tests/qalc_test.cpp` |
