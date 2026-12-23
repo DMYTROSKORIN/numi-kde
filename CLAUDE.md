@@ -16,7 +16,9 @@ It describes architecture, conventions, and workflow. Read it fully before makin
   dbus-run-session -- ctest --test-dir kde/build --output-on-failure --timeout 300
   ```
   Suites: `qalc`, `documentmodel`, `editor`, `kwinrules` (+ window memory), `kwinscript` (+ D-Bus contract),
-  `golden`, `stress`, `engine`, and the shell test `kde/tests/shell/test-install-helper.sh`.
+  `golden`, `golden-de_DE`/`golden-es_ES`/`golden-ru_RU` (`numi-kde-tests locale <xx_YY>.UTF-8`, documents in
+  `kde/tests/fixtures/golden-locale/<xx_YY>/`, skipped when the locale is not installed), `stress`, `engine`,
+  and the shell test `kde/tests/shell/test-install-helper.sh`.
   Golden documents live in `kde/tests/fixtures/golden/*.numi`; after an intended output change run
   `./kde/build/numi-kde-tests golden --record` and review the `.expected` diff before committing.
   Exchange rates in tests come from `kde/tests/fixtures/rates.json` (`NUMI_KDE_OFFLINE_RATES=1`), never from the network.
@@ -268,7 +270,8 @@ Runs **after** the PR is merged into `main`.
 | Suite / check | What it guards | Where |
 |---------------|----------------|-------|
 | `qalc` | math, units, dates, currency (fixture rates), completions, error texts | `tests/qalc_test.cpp` |
-| `golden` | whole documents line-by-line vs `.expected` (rounding, scientific, complex, dates, unicode vars, units, time, totals, sum/product, edge cases) | `tests/fixtures/golden/` |
+| `golden` | whole documents line-by-line vs `.expected` (rounding, scientific, complex, dates, unicode vars, units, time, totals, sum/product, edge cases, `math-audit.numi`) | `tests/fixtures/golden/` |
+| `golden-<locale>` | number input/output under `de_DE`, `es_ES`, `ru_RU` (decimal comma, groups, function arguments) | `tests/fixtures/golden-locale/` |
 | `documentmodel` | model roles, totals, history, autostart + migration — through the real engine process | `tests/qalc_test.cpp` |
 | `editor` | QML key handlers (Tab completion, Esc) in a QQuickView with a mock model | `tests/qalc_test.cpp` |
 | `kwinrules` | KConfig rule writing in KWin 6 format, legacy cleanup; `WindowMemory` storage | `tests/qalc_test.cpp` |
@@ -280,7 +283,8 @@ Runs **after** the PR is merged into `main`.
 | e2e (manual) | real KWin: show → move → hide → show → restart, geometry compared | `scripts/e2e-window-position.sh` |
 
 Numbers in tests are locale-pinned to `en_US` (Qt locale and `LC_ALL`, because libqalculate reads the C locale at
-`Calculator()` construction); CI containers install `glibc-langpack-en`.
+`Calculator()` construction), except the `golden-<locale>` suites; CI containers install `glibc-langpack-en`,
+`-de`, `-es`, `-ru`. Record locale documents with `numi-kde-tests locale de_DE.UTF-8 --record`.
 
 ---
 

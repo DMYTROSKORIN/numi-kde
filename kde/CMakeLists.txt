@@ -215,6 +215,12 @@ add_test(NAME editor-keyhandlers COMMAND numi-kde-tests editor)
 add_test(NAME kwinrules COMMAND numi-kde-tests kwinrules)
 add_test(NAME kwinscript-dbus COMMAND numi-kde-tests kwinscript)
 add_test(NAME golden COMMAND numi-kde-tests golden)
+# Number input and output in locales with a decimal comma / other group separators.
+# Skipped (exit 77) where the locale is not installed (glibc-langpack-de/es/ru).
+foreach(numi_locale de_DE es_ES ru_RU)
+  add_test(NAME golden-${numi_locale} COMMAND numi-kde-tests locale ${numi_locale}.UTF-8)
+  set_tests_properties(golden-${numi_locale} PROPERTIES SKIP_RETURN_CODE 77)
+endforeach()
 add_test(NAME engine-stress COMMAND numi-kde-tests stress)
 add_test(NAME engine-process COMMAND numi-kde-tests engine)
 add_test(NAME install-helper COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/shell/test-install-helper.sh)

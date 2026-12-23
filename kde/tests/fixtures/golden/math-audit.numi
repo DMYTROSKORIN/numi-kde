@@ -1,0 +1,94 @@
+# Regressions from the 23.12.2026 math audit (numi-kde 0.1.91).
+# Number separators: one rule for every evaluator (en_US here).
+0.001
+3.141 * 2
+1,000 + 1
+1,000.5 + 1
+1.000.000 + 1
+1,5 + 1
+2,5 * 2
+1,5 km to m
+20% of 1,5
+1,5 EUR + 1,5 EUR
+max(10,200,300)
+min(1,500,3)
+max(1, 2)
+x = 2,5
+x * 2
+# X% of Y replaces only its own fragment.
+5 + 20% of 50
+-20% of 50
+2 * 10% of 50
+50% of 80 + 10% of 20
+10% of 20% of 50
+y = 5 + 20% of 50
+5% on 200
+5% off 200
+50 as a % of 200
+# in / as convert.
+1 ft to in
+12 cm to in
+1 km in m
+1 km as m
+90 min in h
+5 ft + 3 in
+# Unsimplified results are errors.
+5/(2-2)
+1/(1-1)
+5 mod 0
+1/0 m
+1 m + 1 s
+2 multiplied by 3
+6 divided by 2
+2 x 3
+hello 5
+100 EUR * 3 - 50
+price = 100 EUR
+price + 10 USD
+price * 2
+price - 10%
+10% of 100 USD
+# Dates
+31.01.2024 + 1 month + 1 day
+15.06.2024 + 1.5 days
+01.01.2024 + 10 business days
+# Temperatures
+1e2 C to F
+20 C - 10 C to F
+100 C to F to K
+100 degC to degF
+100 fahrenheit to celsius
+10 °C + 5 °C
+(20 °C - 10 °C) to °F
+# A variable named like a unit stays the unit after a number in a conversion.
+m = 5
+10 m to cm
+# Explicit targets are not split into mixed units.
+90 min to h
+1 kg to lb
+1.5 h
+# Rounding of exact values
+(86.67 * 25525 + 34)^2
+41211 - 23736*27858 - 3/80
+0.0005
+0.0014999999995
+log(100)
+log(8, 2)
+ln(100)
+31.12.99 + 1 day
+31.12.30 + 1 day
+# Symbols and Numi words
+€100 to USD
+$100 + $50
+100 € to $
+2^53 to hex
+2.5 to hex
+10 sec
+12:30
+9:15 + 45 min
+17:00 - 8:30
+16:9
+(-8)^(1/3)
+5'10" to cm
+0.1 to hex
+255.75 to hex

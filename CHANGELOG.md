@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+### Fix (math audit of 23.12.2026)
+
+- **Numbers in German, Spanish and Russian locales.** `0.001` showed `1` and `3.141 * 2` showed `6282`, because every three digits after a point were taken for a thousands group. One rule now applies to every kind of line and every locale: a point is a decimal sign, a comma between digits is one too (`1,5 + 1` → `2.5`, `x = 2,5` stores 2.5 instead of silently storing 2), and only unambiguous groups are thousands (`1,000`, `1.000.000`, `1.000,5`, `1,000.5`). Commas inside a function call separate its arguments (`max(10,200,300)` → `300`, was `10,200,300`); with a decimal comma use `;` (`max(1,5; 2)`).
+- **`X% of Y` inside a line.** Everything left of the percent was dropped: `5 + 20% of 50` gave `10`, `-20% of 50` gave `10`. Only the fragment is replaced now (`15`, `-10`), also several times in a line (`50% of 80 + 10% of 20` → `42`). New: `5% on 200` → `210`, `5% off 200` → `190`, `50 as a % of 200` → `25%`.
+- **`in` and `as` convert.** `1 km in m` showed `25.4 m^3` (inches) and `1 km as m` attoseconds; both now give `1,000 m`. `1 ft to in` and `12 cm to in` showed nothing.
+- **The Total sums exact amounts.** Three rows of `10 EUR / 3` totalled `9.999`, three rows of `2/3 EUR` at 0 decimals `3`; now `10` and `2`. The footer names its currency or unit (`Total: EUR 136`), sums compatible units (`5 km` + `300 m` → `5.3 km`), and no longer counts a variable's own line again where the variable is used (`price = 100` / `price * 2` → `200`).
+- **Results libqalculate could not simplify are errors.** `5/(2-2)`, `5 mod 0`, `1/0 m` (division by zero), `1 m + 1 s`, and words it split into units (`2 multiplied by 3` showed an interval of yoctounits) no longer pass for answers. `100 EUR * 3 - 50` → `EUR 250`.
+- **Money variables keep their currency.** After `price = 100 EUR`, `price * 2` → `EUR 200` and `price - 10%` → `EUR 90` (were plain numbers in the wrong Total group); `10% of 100 USD` is keyed USD.
+- **Temperatures.** `1e2 C to F`, `100 C to F to K`, `100 degC to degF`, `100 fahrenheit to celsius` work; `(20 °C - 10 °C) to °F` is a difference (`18 °F`); `oC` is shown as `°C`.
+- **Explicit targets stay in that unit.** `90 min to h` → `1.5 h`, `1 kg to lb` → `2.205 lb` (were `1 h + 30 min`, `2 lb + 3.274 oz`); `1.5 h` keeps its value in the Total.
+- **A variable named like a unit** (`m = 5`) no longer turns `10 m to cm` into `5,000 cm`: right after a number in a conversion the word is the unit.
+- **Rounding.** Results are rounded from libqalculate's exact value (`(86.67 * 25525 + 34)^2` → `…653.063`, was `.062`); `1.4999999995` no longer rounds up to `2` at 0 decimals; `0.0005` at 3 decimals is `0.001`, not `5e-4`.
+- **Dates.** `31.12.99` is 1999 (two-digit years within 20 years ahead are this century); spans chain (`31.01.2024 + 1 month + 1 day`); business days (`01.01.2024 + 10 business days` → `15.01.2024`); other date arithmetic is an error instead of nonsense.
+- **Smaller things.** `log(100)` is the decimal logarithm (`2`; `ln` is natural); `€100`, `$100 + $50`, `100 € to $`; `6 divided by 2`, `2 x 3`; `10 sec` (was secant); `5'10" to cm`; `2^53 to hex` and `2.5 to hex` (`0x2.8`); clock times `12:30`, `9:15 + 45 min`, `17:00 - 8:30`; complex roots without `interval(…)`.
+
 ## 0.1.91 - 2026-12-03
 
 ### Fix
