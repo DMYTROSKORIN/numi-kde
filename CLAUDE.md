@@ -16,7 +16,10 @@ It describes architecture, conventions, and workflow. Read it fully before makin
   dbus-run-session -- ctest --test-dir kde/build --output-on-failure --timeout 300
   ```
   Suites: `qalc`, `documentmodel`, `editor`, `kwinrules` (+ window memory), `kwinscript` (+ D-Bus contract),
-  `golden`, `stress`, `engine`, `history`, and the shell test `kde/tests/shell/test-install-helper.sh`.
+  `integration` (global shortcut policy, settings accessibility), `golden`, `golden-de_DE`/`golden-es_ES`/`golden-ru_RU`
+  (`numi-kde-tests locale <xx_YY>.UTF-8`, documents in `kde/tests/fixtures/golden-locale/<xx_YY>/`, skipped when the
+  locale is not installed), `stress`, `engine`, `history`, and the shell tests `kde/tests/shell/test-install-helper.sh`,
+  `test-check-semgrep.sh`, `test-uninstall-purge.sh`.
   Golden documents live in `kde/tests/fixtures/golden/*.numi`; after an intended output change run
   `./kde/build/numi-kde-tests golden --record` and review the `.expected` diff before committing.
   Exchange rates in tests come from `kde/tests/fixtures/rates.json` (`NUMI_KDE_OFFLINE_RATES=1`), never from the network.
@@ -61,7 +64,7 @@ docs/
   release.md             Workflow, tests, signing, release checklist, failed-release recovery
 packaging/
   install.sh             One-command Fedora installer (checksum + signature)
-  uninstall.sh           Uninstaller (--purge removes settings, autostart entry, imported key)
+  uninstall.sh           Uninstaller (--purge removes settings, cache, autostart entry, KWin rules, shortcut entry, imported key)
   RPM-GPG-KEY-numi-kde   Public half of the release signing key
 scripts/
   check-semgrep.sh       Called by the pre-commit hook
@@ -96,7 +99,9 @@ DocumentModel → EngineClient ── JSON lines ──▶ EngineServer → one-
   finished line → kill, report *Calculation took too long*, **poison** the line text (sent as `skip` until edited),
   respawn with backoff 150 ms…5 s; sync completions/highlight capped at 400 ms; engine found via `$NUMI_KDE_ENGINE`,
   next to the binary, `<bindir>/../libexec`, compile-time libexec, `/usr/libexec`.
-- **Engine**: per-line libqalculate timeout 3 s; exits with `_Exit(0)` on stdin EOF (never destroys the Calculator).
+- **Engine**: per-line libqalculate timeout 3 s (synchronous `calculateWithTimeout`, never the timed `calculate` overload
+  that spins a second thread); per-line result cache in `evaluateDocument`; progress events at most every 250 ms;
+  exits with `_Exit(0)` on stdin EOF (never destroys the Calculator).
 - Protocol reference: `kde/src/engineprotocol.h`. `_crash` op exists for tests only.
 
 ### C++ Sources (`kde/src/`)
@@ -112,7 +117,7 @@ DocumentModel → EngineClient ── JSON lines ──▶ EngineServer → one-
 | `documentmodel.cpp/h` | QAbstractListModel for QML — document state, totals, open-document autosave, clipboard, autostart, KWin rules, legacy migration |
 | `historymodel.cpp/h` | Saved documents (History): JSON store under XDG data, search, pin, undoable delete/clear, migration of the old settings key |
 | `unixsignalwatcher.cpp/h` | SIGTERM/SIGINT/SIGHUP → `QCoreApplication::quit()` so the open document is saved |
-| `shortcutmanager.cpp/h` | KGlobalAccel global hotkey (default `Ctrl+Alt+1`), `applyKeySequence()` for `KeySequenceItem` |
+| `shortcutmanager.cpp/h` | KGlobalAccel global hotkey (default `Ctrl+Alt+1`; kglobalshortcutsrc wins, never overwritten at start-up), `applyKeySequence()` for `KeySequenceItem`; `ShortcutBackend` seam for tests |
 | `updatechecker.cpp/h` | GitHub API polling (hourly timer, 24 h gate); runs the polkit helper with a version number |
 | `kwinrulemanager.cpp/h` | KConfig-based KWin rules in `kwinrulesrc` (KWin 6 format, UUID groups, `rules=`/`Order=`) |
 | `windowmemory.cpp/h` | D-Bus `/WindowMemory` (`online.skorin.numi_kde.WindowMemory`) used by the KWin script to save/restore window positions on Wayland |
@@ -133,12 +138,12 @@ DocumentModel → EngineClient ── JSON lines ──▶ EngineServer → one-
 ```
 EditorPane.onTextChanged
   → documentModel.source = text            [QML]
-  → DocumentModel::setSource()             [50 ms debounce, ++generation]
+  → DocumentModel::setSource()             [debounce 50…300 ms after the last evaluation time, ++generation]
   → EngineClient::evaluate(generation)     [cancel older ids; evaluate + poisoned skip list]
   → engine: QalcBridge::evaluateDocument   per line: blank/comment → skip flags → division by zero →
       currency expr → temperature → dates/time → percent → assignment → libqalculate::calculate (3 s)
   → engine replies {id, lines}; EngineClient::evaluated(generation, lines)
-  → DocumentModel::onEvaluated()           [drops superseded generations, model reset → QML update]
+  → DocumentModel::onEvaluated()           [drops superseded generations, dataChanged / insert / remove rows → QML]
 ```
 
 Arithmetic after a conversion (`2100 EUR to AED +150`, `1 km to m * 2`, `100 F to C + 5`): libqalculate reads
@@ -150,7 +155,8 @@ Conversions inside a line (`2 * (3 km to m) + 1`, `2 * (100 USD to EUR) + 1`) go
 and `resolveBracketedConversions`; `adoptPlainNumbers` counts plain numbers in the target unit on the MathStructure.
 `tryTemperatureExpression` (single-letter C/F/K) and `tryBaseConversion` (`255 to hex`) serve both plain lines and
 the right side of an assignment; a variable assigned from the shorthand is remembered in `temperatureVars` with its
-scale. A user variable named like a unit (`h`, `m`, `km`) is stored in libqalculate as `nv_<name>` so the unit itself
+scale. A user variable named like a unit (`h`, `m`, `km`) or like one of libqalculate's own variables (`x`, `y`, `z`, `e`;
+replacing those leaves dangling pointers and crashes the engine) is stored as `nv_<name>` so the original
 stays intact; `substituteVars` maps the bare word to it except where only a unit fits (conversion target, compound
 unit, `°C`, function call). A golden document that defines such a variable changes the meaning of the bare word for
 all its lines — keep those in `unit-named-variables.numi`.
@@ -196,13 +202,13 @@ migrated once). `DocumentModel` tracks the open document's id:
 | Notifications | `KNotification` events `updateInstalled`, `updated`, `updateFailed` (`resources/numi-kde.notifyrc`) |
 | Global shortcut | `KGlobalAccel`, default `Ctrl+Alt+1`, recorded with `org.kde.kquickcontrols` `KeySequenceItem` |
 | Autostart | `$XDG_CONFIG_HOME/autostart/online.skorin.numi-kde.desktop` (`Exec=numi-kde --hidden`); legacy entry migrated |
-| Tray icon | `QSystemTrayIcon`; `numi-kde-tray.png` (dark schemes) / `numi-kde-tray-light.png` (light), swapped on palette change |
+| Tray icon | `QSystemTrayIcon`; `numi-kde-tray.png` (dark schemes) / `numi-kde-tray-light.png` (light), chosen by `QStyleHints::colorScheme()` (palette fallback), swapped on change |
 
 ---
 
 ## Build
 
-Requirements: **CMake ≥ 3.24**, Qt 6.6+, KF6 (kwindowsystem, kglobalaccel, kconfig, kdbusaddons, knotifications),
+Requirements: **CMake ≥ 3.24**, Qt 6.8+, KF6 ≥ 6.0 (kwindowsystem, kglobalaccel, kconfig, kdbusaddons, knotifications),
 libqalculate, C++20 compiler. Runtime: `kf6-qqc2-desktop-style`, `kf6-kdeclarative` (`KeySequenceItem`), `curl`, `dnf`, `polkit`.
 
 ```sh
@@ -219,7 +225,11 @@ cmake --build kde/build-release --target package
 bash scripts/check-rpm-contents.sh kde/build-release/numi-kde-*.rpm
 ```
 
-The local `semgrep-check` target (project rules only, 60 s per file) runs as part of the `numi-kde` build when semgrep is installed.
+`cmake --build kde/build --target semgrep-check` runs semgrep (project rules) on demand; it is not part of the default
+build (`-DNUMI_KDE_SEMGREP=ON` to add it). A crashing or missing semgrep only warns, rule findings fail.
+The default install prefix is `/usr`; `NUMI_KDE_HARDENING` (ON) adds Fedora's hardening flags because CPack, not
+rpmbuild, builds the RPM. QML is compiled to byte code only (`--only-bytecode`) so the package never requires
+`Qt_6.x_PRIVATE_API` — keep it that way (`scripts/check-rpm-contents.sh` fails otherwise).
 
 ---
 
@@ -242,7 +252,7 @@ Runs **after** the PR is merged into `main`.
 2. `git push origin main && git tag vX.Y.Z && git push origin vX.Y.Z`
 3. `release.yml`: build in a clean Fedora 44 container → ctest → cpack → **sign** (`rpmsign`, secrets
    `RPM_SIGNING_KEY`/`RPM_SIGNING_KEY_ID`) → verify signature against `packaging/RPM-GPG-KEY-numi-kde` → verify RPM
-   contents → `dnf install` + `numi-kde --probe` → publish `numi-kde-X.Y.Z-x86_64.rpm`, `RPM-GPG-KEY-numi-kde`,
+   contents → `dnf install` + `numi-kde --probe` → install + probe again on Fedora 44 and 45 (`install-test`) → publish `numi-kde-X.Y.Z-x86_64.rpm`, `RPM-GPG-KEY-numi-kde`,
    `install.sh`, `uninstall.sh`, `SHA256SUMS`
 4. If the job fails nothing is published: fix via PR, then delete and re-push the tag (`docs/release.md`)
 
@@ -278,7 +288,8 @@ Runs **after** the PR is merged into `main`.
 | Suite / check | What it guards | Where |
 |---------------|----------------|-------|
 | `qalc` | math, units, dates, currency (fixture rates), completions, error texts | `tests/qalc_test.cpp` |
-| `golden` | whole documents line-by-line vs `.expected` (rounding, scientific, complex, dates, unicode vars, units, time, totals, sum/product, edge cases) | `tests/fixtures/golden/` |
+| `golden` | whole documents line-by-line vs `.expected` (rounding, scientific, complex, dates, unicode vars, units, time, totals, sum/product, edge cases, `math-audit.numi`) | `tests/fixtures/golden/` |
+| `golden-<locale>` | number input/output under `de_DE`, `es_ES`, `ru_RU` (decimal comma, groups, function arguments) | `tests/fixtures/golden-locale/` |
 | `documentmodel` | model roles, totals, history, autostart + migration — through the real engine process | `tests/qalc_test.cpp` |
 | `editor` | QML key handlers (Tab completion, Esc) in a QQuickView with a mock model | `tests/qalc_test.cpp` |
 | `kwinrules` | KConfig rule writing in KWin 6 format, legacy cleanup; `WindowMemory` storage | `tests/qalc_test.cpp` |
@@ -287,11 +298,12 @@ Runs **after** the PR is merged into `main`.
 | `history` | HistoryModel store (in place, dedupe, pin, undo, limit, search, migration, two writers), DocumentModel autosave / open-saves-first / Go back, SIGTERM watcher, HistoryPane.qml keyboard | `tests/history_test.cpp` |
 | `engine` | real `numi-kde-engine`: round trip, sync helpers, stall → watchdog → poison → restart → skip → poison lifted on edit, forced crash, rapid supersedes | `tests/qalc_test.cpp` |
 | shell | polkit helper with stubbed curl/rpm/rpmkeys/dnf: paths, bad versions, downgrades, missing assets, checksum mismatch, foreign package, unsigned, foreign key never reach dnf | `tests/shell/test-install-helper.sh` |
-| packaging | RPM must contain every runtime file (both binaries, key, KWin script, icons…) and dependency | `scripts/check-rpm-contents.sh` |
+| packaging | RPM must contain every runtime file (both binaries, key, KWin script, icons…) and dependency; no Qt private API, `%{?dist}`, `%license`, no system dirs, hardened binaries | `scripts/check-rpm-contents.sh` |
 | e2e (manual) | real KWin: show → move → hide → show → restart, geometry compared | `scripts/e2e-window-position.sh` |
 
 Numbers in tests are locale-pinned to `en_US` (Qt locale and `LC_ALL`, because libqalculate reads the C locale at
-`Calculator()` construction); CI containers install `glibc-langpack-en`.
+`Calculator()` construction), except the `golden-<locale>` suites; CI containers install `glibc-langpack-en`,
+`-de`, `-es`, `-ru`. Record locale documents with `numi-kde-tests locale de_DE.UTF-8 --record`.
 
 ---
 

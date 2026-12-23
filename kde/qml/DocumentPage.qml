@@ -43,7 +43,12 @@ Item {
     function totalLabelText() {
         if (!documentModel || !documentModel.hasTotal) return ""
         let places = documentModel.decimalPlaces
-        return "Total: " + documentModel.total.toLocaleString(Qt.locale(), 'f', places)
+        let amount = documentModel.total.toLocaleString(Qt.locale(), 'f', places)
+        let unit = documentModel.totalUnit
+        // Currencies lead like the result rows ("EUR 136"), units follow ("5.3 km").
+        if (unit === "") return "Total: " + amount
+        if (/^[A-Z]{3,5}$/.test(unit)) return "Total: " + unit + " " + amount
+        return "Total: " + amount + " " + unit
     }
 
     Column {

@@ -111,7 +111,7 @@ sudo apt install cmake ninja-build g++ \
 
 **Clone, build, test and install:**
 
-> Requires **CMake ≥ 3.24** and Qt ≥ 6.6.
+> Requires **CMake ≥ 3.24**, Qt ≥ 6.8 and KDE Frameworks ≥ 6.0.
 
 ```sh
 git clone https://github.com/DMYTROSKORIN/numi-kde.git

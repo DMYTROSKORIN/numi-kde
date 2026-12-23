@@ -32,6 +32,12 @@ const QLatin1String kSettingsRuleDescription("Numi-KDE settings window (managed 
 const QLatin1String kLegacyRuleDescription("Numi-KDE keep above (managed)");
 const QLatin1String kMainWindowTitle("Numi-KDE");
 const QLatin1String kSettingsWindowTitle("Numi-KDE Settings");
+// Delay between a keypress and the evaluation it triggers; keypresses inside
+// the delay join that evaluation. It grows with the time the last evaluation
+// took (a slow document is not recomputed on every keypress while the user is
+// still typing), within these bounds.
+constexpr int kMinDebounceMs = 50;
+constexpr int kMaxDebounceMs = 300;
 }
 
 DocumentModel::DocumentModel(QObject *parent)
@@ -76,8 +82,9 @@ DocumentModel::DocumentModel(QObject *parent)
     m_defaultCurrency = settings.value("defaultCurrency", "USD").toString().toUpper();
 
     m_debounceTimer = new QTimer(this);
+    m_debounceTimer->setObjectName(QStringLiteral("evaluationDebounce"));
     m_debounceTimer->setSingleShot(true);
-    m_debounceTimer->setInterval(50); // 50ms debounce
+    m_debounceTimer->setInterval(kMinDebounceMs); // adapted to the last evaluation, see onEvaluated()
     connect(m_debounceTimer, &QTimer::timeout, this, &DocumentModel::evaluate);
 
     // Autosave: the open document is written into History 1.5 s after the
@@ -119,6 +126,7 @@ void DocumentModel::setSource(const QString &source)
         m_resultCount = 0; // Don't count /help as a result
         m_total = 0.0;
         m_hasTotal = false;
+        m_totalUnit.clear();
         endResetModel();
         emit linesChanged();
         return;
@@ -129,7 +137,10 @@ void DocumentModel::setSource(const QString &source)
     m_dirty = true;
     m_autosaveTimer->start();
     emit sourceChanged();
-    m_debounceTimer->start();
+    // Not restarted by every keypress: with a long interval, continuous typing
+    // would otherwise postpone the evaluation until the user pauses.
+    if (!m_debounceTimer->isActive())
+        m_debounceTimer->start();
 }
 
 int DocumentModel::errorCount() const { return m_errorCount; }
@@ -137,6 +148,7 @@ int DocumentModel::resultCount() const { return m_resultCount; }
 bool DocumentModel::hasTotal() const { return m_hasTotal; }
 int DocumentModel::decimalPlaces() const { return m_decimalPlaces; }
 double DocumentModel::total() const { return m_total; }
+QString DocumentModel::totalUnit() const { return m_totalUnit; }
 
 void DocumentModel::setDecimalPlaces(int places)
 {
@@ -376,7 +388,9 @@ QString DocumentModel::highlightExample(const QString &line) const
 void DocumentModel::setKeepAbove(bool above)
 {
     m_keepAbove = above;
-    if (applyKWinRules(above))
+    // KWin rules are the Wayland mechanism only; on X11 (and offscreen) the
+    // window state below is enough and kwinrulesrc must stay untouched.
+    if (KWindowSystem::isPlatformWayland() && applyKWinRules(above))
         KWinRuleManager::reloadKWin();
 
     for (QWindow *win : qApp->allWindows()) {
@@ -438,18 +452,21 @@ void DocumentModel::evaluate()
     m_engine->configure(m_decimalPlaces, m_defaultCurrency);
     m_inflightSource = m_source;
     m_engine->evaluate(++m_evalGeneration, m_source);
+    m_evalTimer.start();
 }
 
 void DocumentModel::onEvaluated(quint64 generation, const QList<LineResult> &qalcResults)
 {
     if (generation != m_evalGeneration) return;   // superseded while in flight
+    if (m_evalTimer.isValid())
+        m_debounceTimer->setInterval(int(qBound(qint64(kMinDebounceMs), m_evalTimer.elapsed(), qint64(kMaxDebounceMs))));
 
-    beginResetModel();
-    m_lines = qalcResults;
+    applyLines(qalcResults);
     m_errorCount = 0;
     m_resultCount = 0;
     m_total = 0.0;
     m_hasTotal = false;
+    m_totalUnit.clear();
     QHash<QString, QPair<int, double>> typedTotals;   // currency / unit code → (rows, sum)
     int plainRows = 0;
     double plainSum = 0.0;
@@ -483,6 +500,7 @@ void DocumentModel::onEvaluated(quint64 generation, const QList<LineResult> &qal
             const auto entry = typedTotals.cbegin().value();
             rows += entry.first;
             sum += entry.second;
+            m_totalUnit = typedTotals.cbegin().key();
         }
         if (rows >= 1) {
             m_total = sum;
@@ -490,10 +508,50 @@ void DocumentModel::onEvaluated(quint64 generation, const QList<LineResult> &qal
         }
     }
 
-    endResetModel();
     emit linesChanged();
 
     m_evaluatedSource = m_inflightSource;
     if (!m_currentId.isEmpty())
         m_history->setSummary(m_currentId, m_evaluatedSource, summaryText());
+}
+
+// Replaces the rows with a fresh evaluation, telling the views only what changed.
+// A model reset made both ListViews (highlight overlay, results column) and the
+// width-measuring Repeater destroy and recreate every delegate on every keypress;
+// typing usually changes one or two rows, so changed rows get dataChanged and a
+// grown or shrunk document inserts or removes rows at the end.
+void DocumentModel::applyLines(const QList<LineResult> &lines)
+{
+    const int oldCount = m_lines.size();
+    const int newCount = lines.size();
+    const int common = qMin(oldCount, newCount);
+
+    QList<int> changed;
+    for (int i = 0; i < common; ++i) {
+        const LineResult &a = m_lines.at(i);
+        const LineResult &b = lines.at(i);
+        if (a.ok != b.ok || a.result != b.result || a.error != b.error
+                || a.highlightedHtml != b.highlightedHtml)
+            changed.append(i);
+    }
+
+    if (newCount > oldCount)
+        beginInsertRows({}, oldCount, newCount - 1);
+    else if (newCount < oldCount)
+        beginRemoveRows({}, newCount, oldCount - 1);
+    m_lines = lines;
+    if (newCount > oldCount)
+        endInsertRows();
+    else if (newCount < oldCount)
+        endRemoveRows();
+
+    // Contiguous runs become one signal each.
+    for (int i = 0; i < changed.size();) {
+        int j = i;
+        while (j + 1 < changed.size() && changed.at(j + 1) == changed.at(j) + 1)
+            ++j;
+        emit dataChanged(index(changed.at(i)), index(changed.at(j)),
+                         {ResultRole, OkRole, DiagnosticRole, HighlightedHtmlRole});
+        i = j + 1;
+    }
 }

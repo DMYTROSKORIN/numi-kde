@@ -8,6 +8,7 @@
 #include <QSystemTrayIcon>
 #include <QMenu>
 #include <QAction>
+#include <QStyleHints>
 #include <QIcon>
 #include <QDebug>
 #include <QEvent>
@@ -16,6 +17,10 @@
 #include <QTimer>
 #include <QSessionManager>
 #include <cstdio>
+
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 
 #include <KDBusService>
 #include <KNotification>
@@ -117,7 +122,12 @@ static void toggleWindow(QWindow *win, DocumentModel *model)
 // colour scheme reaches us through the application palette.
 static QIcon trayIconForPalette()
 {
-    const bool lightScheme = QGuiApplication::palette().color(QPalette::Window).lightness() > 128;
+    // Qt 6.5+: the platform theme (plasma-integration) reports the scheme;
+    // the palette heuristic is only a fallback for themes that do not.
+    const Qt::ColorScheme scheme = QGuiApplication::styleHints()->colorScheme();
+    const bool lightScheme = scheme == Qt::ColorScheme::Unknown
+        ? QGuiApplication::palette().color(QPalette::Window).lightness() > 128
+        : scheme == Qt::ColorScheme::Light;
     return QIcon(lightScheme ? QStringLiteral(":/icons/numi-kde-tray-light.png")
                              : QStringLiteral(":/icons/numi-kde-tray.png"));
 }
@@ -241,6 +251,29 @@ int main(int argc, char *argv[])
             showWindow(mainWindow, &documentModel);
     }
 
+    // A hidden window keeps its scene graph (textures, glyph caches, render
+    // nodes) until it is shown again; the app spends most of its life hidden in
+    // the tray, so give that memory back. releaseResources() is carried out by
+    // the render loop, so the heap is trimmed a moment later.
+    QTimer trimTimer;
+    trimTimer.setSingleShot(true);
+    trimTimer.setInterval(1000);
+    QObject::connect(&trimTimer, &QTimer::timeout, []() {
+#ifdef __GLIBC__
+        malloc_trim(0);
+#endif
+    });
+    if (auto *quickWindow = qobject_cast<QQuickWindow *>(mainWindow)) {
+        QObject::connect(quickWindow, &QWindow::visibleChanged, &trimTimer, [quickWindow, &trimTimer](bool visible) {
+            if (visible) {
+                trimTimer.stop();
+                return;
+            }
+            quickWindow->releaseResources();
+            trimTimer.start();
+        });
+    }
+
     // Second instance asked for the window unless it was an autostart (--hidden).
     QObject::connect(&service, &KDBusService::activateRequested,
         [mainWindow, &documentModel](const QStringList &arguments, const QString &) {
@@ -255,6 +288,8 @@ int main(int argc, char *argv[])
     tray.setToolTip(QStringLiteral("Numi-KDE"));
     TrayThemeWatcher trayThemeWatcher(&tray);
     app.installEventFilter(&trayThemeWatcher);
+    QObject::connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, &tray,
+                     [&tray](Qt::ColorScheme) { tray.setIcon(trayIconForPalette()); });
 
     QMenu trayMenu;
     trayMenu.addAction(&showHideAction);
