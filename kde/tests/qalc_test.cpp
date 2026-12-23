@@ -2185,6 +2185,63 @@ static void runEngineProcessSuite() {
         check("engine: the newest document is delivered after rapid supersedes", delivered.contains(12),
               QStringLiteral("delivered generations: %1").arg([&]{ QStringList l; for (auto g : delivered) l << QString::number(g); return l.join(","); }()), "… 12");
     }
+    {
+        // Assigning to a name libqalculate defines itself (the unknown x, the
+        // constant e) used to replace its global object; the next document that
+        // relied on it (sum/integrate/diff default variable) crashed the engine.
+        const int restartsBefore = engine.restartCount();
+        struct Step { QString source; QString expected; };
+        const QList<Step> steps = {
+            {QStringLiteral("x = 5"), QStringLiteral("5")},
+            {QStringLiteral("sum(x^2, 1, 10, x)"), QStringLiteral("385")},
+            {QStringLiteral("x = 5"), QStringLiteral("5")},
+            {QStringLiteral("integrate(x^2, 0, 3)"), QStringLiteral("9")},
+            {QStringLiteral("x = 5"), QStringLiteral("5")},
+            {QStringLiteral("diff(x^3)"), QStringLiteral("3x^2")},
+            {QStringLiteral("y = 2"), QStringLiteral("2")},
+            {QStringLiteral("sum(y^2, 1, 3, y)"), QStringLiteral("14")},
+            {QStringLiteral("x = 5\nx * 2"), QStringLiteral("10")},
+            {QStringLiteral("e = 3"), QStringLiteral("3")},
+            {QStringLiteral("round(e, 2)"), QStringLiteral("2.72")},
+        };
+        quint64 gen = 100;
+        for (const Step &step : steps) {
+            const QList<LineResult> r = evaluateAndWait(engine, ++gen, step.source, 10000, &ok);
+            const QString got = ok && !r.isEmpty() ? (r.last().ok ? r.last().result : r.last().error) : QStringLiteral("timeout");
+            const QByteArray name = QStringLiteral("engine: global variable names survive user assignments: %1")
+                                        .arg(QString(step.source).replace('\n', QLatin1String("; "))).toUtf8();
+            check(name.constData(), got == step.expected, got, step.expected.toUtf8().constData());
+        }
+        check("engine: no engine restart after assigning x/y/e", engine.restartCount() == restartsBefore,
+              QString::number(engine.restartCount() - restartsBefore), "0");
+    }
+    {
+        // Sync replies must not pile up: the engine acknowledges every cancel and
+        // configure, and those acks used to stay in EngineClient forever (one per
+        // keystroke on a document long enough to still be running).
+        QString doc;
+        for (int i = 1; i <= 300; ++i)
+            doc += QStringLiteral("%1 * 3 + sqrt(%1) to km\n").arg(i);
+        quint64 gen = 200;
+        for (int i = 0; i < 150; ++i) {
+            engine.evaluate(++gen, doc + QString::number(i));
+            if (i % 10 == 0) {
+                engine.configure(2, QStringLiteral("USD"));
+                engine.highlight(QStringLiteral("1 + %1").arg(i));
+            }
+            QElapsedTimer t; t.start();
+            while (t.elapsed() < 15)
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
+        }
+        const QList<LineResult> r = evaluateAndWait(engine, ++gen, QStringLiteral("6 * 7"), 20000, &ok);
+        check("engine: still answers after a typing burst on a long document", ok && r.size() == 1 && r.at(0).result == "42",
+              ok && r.size() == 1 ? r.at(0).result : "timeout", "42");
+        QElapsedTimer settle; settle.start();
+        while (settle.elapsed() < 500)
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        check("engine: no sync replies are retained after the burst (cancel/configure acks dropped)",
+              engine.pendingSyncReplies() == 0, QString::number(engine.pendingSyncReplies()), "0");
+    }
 }
 
 int main(int argc, char *argv[]) {
