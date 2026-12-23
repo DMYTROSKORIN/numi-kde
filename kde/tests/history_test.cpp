@@ -455,11 +455,16 @@ void runStaticQmlChecks()
 {
     QFile f(QStringLiteral(NUMI_KDE_QML_DIR "/Main.qml"));
     const QString main = f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()) : QString();
+    // Edge swipe off by dragMargin 0; the drawer stays interactive so an outside click
+    // closes it (interactive: false ignored those presses in 0.1.92). The behaviour itself
+    // is checked offscreen in the editor suite.
     check("History drawer cannot be opened by an edge swipe (audit #1)",
-          main.contains("interactive: false"), "Main.qml", "interactive: false");
-    check("History button has an icon, tooltip and Ctrl+H (audit #8)",
-          main.contains("\"view-history\"") && main.contains("History (Ctrl+H)") && main.contains("sequence: \"Ctrl+H\""),
-          "Main.qml", "view-history + ToolTip + Shortcut");
+          main.contains("dragMargin: 0") && !main.contains("interactive: false"), "Main.qml",
+          "dragMargin: 0, interactive");
+    check("History button has the ↺ glyph, tooltip and Ctrl+H (audit #8)",
+          main.contains(QStringLiteral("text: \"↺\"")) && !main.contains("\"view-history\"")
+              && main.contains("History (Ctrl+H)") && main.contains("sequence: \"Ctrl+H\""),
+          "Main.qml", "↺ + ToolTip + Shortcut");
 }
 
 }   // namespace

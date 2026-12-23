@@ -284,16 +284,13 @@ FocusScope {
                 visible: historyList.count === 0
                 spacing: 6
 
-                Controls.ToolButton {
+                // The ↺ glyph of the History button. A theme icon on a ToolButton with
+                // `background: null` paints nothing under the org.kde.desktop style.
+                Text {
                     Layout.alignment: Qt.AlignHCenter
-                    enabled: false
-                    flat: true
-                    icon.name: root.history && root.history.filterText !== "" ? "edit-find" : "view-history"
-                    icon.width: 48
-                    icon.height: 48
-                    icon.color: root.pal("numiMuted", "#6b6d76")
-                    display: Controls.AbstractButton.IconOnly
-                    background: null
+                    text: "↺"
+                    font.pixelSize: 40
+                    color: root.pal("numiMuted", "#6b6d76")
                     Accessible.ignored: true
                 }
 

@@ -196,6 +196,7 @@ Controls.ApplicationWindow {
 
             Controls.ToolButton {
                 id: historyButton
+                objectName: "historyButton"
 
                 anchors.left: parent.left
                 anchors.leftMargin: 16
@@ -203,12 +204,10 @@ Controls.ApplicationWindow {
                 width: 30
                 height: 30
                 padding: 0
-                icon.name: "view-history"
-                icon.color: root.numiMuted
-                icon.width: 18
-                icon.height: 18
-                text: qsTr("History")
-                display: Controls.AbstractButton.IconOnly
+                // The ↺ glyph, not a theme icon: under the org.kde.desktop style a
+                // ToolButton with its own background paints no icon (empty in 0.1.92).
+                text: "↺"
+                font.pixelSize: 20
                 hoverEnabled: true
                 Accessible.name: qsTr("History")
                 Controls.ToolTip.visible: hovered
@@ -216,6 +215,14 @@ Controls.ApplicationWindow {
                 Controls.ToolTip.text: qsTr("History (Ctrl+H)")
 
                 onClicked: root.toggleHistory()
+
+                contentItem: Text {
+                    text: historyButton.text
+                    color: root.numiMuted
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                    font: historyButton.font
+                }
 
                 background: Rectangle {
                     radius: 5
@@ -468,6 +475,9 @@ Controls.ApplicationWindow {
     Shortcut {
         sequence: "Ctrl+H"
         context: Qt.WindowShortcut
+        // While the modal drawer is open, window shortcuts outside it are blocked;
+        // the drawer's own Ctrl+H closes it.
+        enabled: !historyDrawer.opened
         onActivated: root.toggleHistory()
     }
 
@@ -495,13 +505,17 @@ Controls.ApplicationWindow {
 
     Controls.Drawer {
         id: historyDrawer
+        objectName: "historyDrawer"
         width: Math.min(300, root.width - 40)
         height: root.height
         edge: Qt.LeftEdge
         z: 100
         modal: true
-        // No edge swipe: the drawer opens only by the button or Ctrl+H.
-        interactive: false
+        // No edge swipe (dragMargin 0): the drawer opens only by the button or Ctrl+H.
+        // It stays interactive, because a non-interactive Drawer ignores presses
+        // outside it and a click on the workspace would not close it (0.1.92).
+        interactive: true
+        dragMargin: 0
         background: Rectangle {
             color: root.numiPanel
             border.color: root.numiBorder
@@ -510,6 +524,13 @@ Controls.ApplicationWindow {
 
         onOpened: historyPane.activate()
         onClosed: documentPage.focusEditor()
+
+        Shortcut {
+            sequence: "Ctrl+H"
+            context: Qt.WindowShortcut
+            enabled: historyDrawer.opened
+            onActivated: historyDrawer.close()
+        }
 
         HistoryPane {
             id: historyPane

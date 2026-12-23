@@ -43,6 +43,7 @@
 #include <QQmlEngine>
 #include <QAbstractListModel>
 #include <QQuickItem>
+#include <QFont>
 #include <cstdio>
 #include <cstdlib>
 #include <clocale>
@@ -1825,6 +1826,7 @@ static void runEditorSuite() {
 // setInitialProperties, as main.cpp does, and checks that every glyph button
 // (– □ × ⚙ ?), the editor and the result rows carry an Accessible.name.
 static QString accessibleName(QObject *item);
+static void runHistoryButtonAndDrawerChecks(QObject *windowObject);
 
 static void runMainWindowSuite() {
     MockMainModel model;
@@ -1875,6 +1877,141 @@ static void runMainWindowSuite() {
     check("main window: the editor and the result rows have accessible names",
           editorNamed && resultNamed,
           QStringLiteral("editor=%1 result=%2").arg(editorNamed).arg(resultNamed), "editor=1 result=1");
+
+    runHistoryButtonAndDrawerChecks(window.get());
+}
+
+// ── History button glyph and drawer closing (0.1.92 regressions) ─────────────
+// The History button lost its glyph when it switched to a theme icon that did not
+// resolve, and the non-interactive drawer ignored presses outside it. The window
+// is rendered offscreen; NUMI_KDE_TEST_SCREENSHOTS=<dir> saves the frames.
+static void saveShot(const QImage &image, const char *name) {
+    const QString dir = qEnvironmentVariable("NUMI_KDE_TEST_SCREENSHOTS");
+    if (!dir.isEmpty()) image.save(QDir(dir).filePath(QLatin1String(name)));
+}
+
+static int differingPixels(const QImage &image, const QRect &rect) {
+    const QRect r = rect.intersected(image.rect());
+    if (r.isEmpty()) return 0;
+    const QRgb background = image.pixel(r.topLeft());
+    int count = 0;
+    for (int y = r.top(); y <= r.bottom(); ++y)
+        for (int x = r.left(); x <= r.right(); ++x)
+            if (image.pixel(x, y) != background) ++count;
+    return count;
+}
+
+static void runHistoryButtonAndDrawerChecks(QObject *windowObject) {
+    auto *window = qobject_cast<QQuickWindow *>(windowObject);
+    if (!window) {
+        check("history: Main.qml root is a window", false, "no QQuickWindow", "QQuickWindow");
+        return;
+    }
+    window->resize(640, 420);
+    window->show();
+    if (!QTest::qWaitForWindowExposed(window)) {
+        check("history: main window is exposed offscreen", false, "not exposed", "exposed");
+        return;
+    }
+    QTest::qWait(200);
+
+    auto *button = window->findChild<QQuickItem *>(QStringLiteral("historyButton"));
+    auto *glyph = button ? button->property("contentItem").value<QQuickItem *>() : nullptr;
+    const QString glyphText = glyph ? glyph->property("text").toString() : QString();
+    check("history: the History button shows the ↺ glyph (no theme icon needed)",
+          glyph && glyph->isVisible() && glyphText == QStringLiteral("↺"), glyphText, "↺");
+
+    QImage frame = window->grabWindow();
+    saveShot(frame, "history-button.png");
+    const QRectF area = button ? button->mapRectToScene(QRectF(0, 0, button->width(), button->height())) : QRectF();
+    const qreal dpr = frame.devicePixelRatio();
+    const QRect pixels(qRound(area.x() * dpr), qRound(area.y() * dpr), qRound(area.width() * dpr), qRound(area.height() * dpr));
+    const int inked = differingPixels(frame, pixels);
+    check("history: the History button paints a visible glyph", inked >= 12, QString::number(inked), ">= 12 pixels");
+
+    QObject *drawer = window->findChild<QObject *>(QStringLiteral("historyDrawer"));
+    if (!drawer) {
+        check("history: the drawer is found", false, "missing", "historyDrawer");
+        return;
+    }
+    auto waitOpened = [drawer](bool opened) {
+        QElapsedTimer timer;
+        timer.start();
+        while (timer.elapsed() < 3000) {
+            const bool isOpened = drawer->property("opened").toBool();
+            const bool isVisible = drawer->property("visible").toBool();
+            if (opened ? isOpened : !isVisible) return true;
+            QTest::qWait(20);
+        }
+        return false;
+    };
+    auto openDrawer = [&]() {
+        if (!drawer->property("opened").toBool()) QMetaObject::invokeMethod(windowObject, "toggleHistory");
+        const bool opened = waitOpened(true);
+        if (!opened) check("history: the drawer opens with toggleHistory()", false, "closed", "open");
+        return opened;
+    };
+    auto forceClose = [&]() {
+        QMetaObject::invokeMethod(drawer, "close");
+        waitOpened(false);
+    };
+
+    // A button click opens the drawer, a press on the workspace closes it.
+    const QPoint buttonCenter = area.center().toPoint();
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, buttonCenter);
+    const bool openedByButton = waitOpened(true);
+    check("history: clicking the History button opens the drawer", openedByButton, openedByButton ? "open" : "closed", "open");
+    saveShot(window->grabWindow(), "history-open.png");
+    {
+        // Empty History shows the ↺ glyph (a theme icon with background: null painted nothing).
+        bool emptyGlyph = false;
+        QList<QQuickItem *> items{window->contentItem()};
+        QQuickItem *paneItem = drawer->property("contentItem").value<QQuickItem *>();
+        if (paneItem) items << paneItem;
+        while (!items.isEmpty()) {
+            QQuickItem *item = items.takeLast();
+            items << item->childItems();
+            if (item->inherits("QQuickText") && item->isVisible() && item->property("text").toString() == QStringLiteral("↺")
+                && item->property("font").value<QFont>().pixelSize() >= 32)
+                emptyGlyph = true;
+        }
+        check("history: the empty History shows the ↺ glyph", emptyGlyph, emptyGlyph ? "shown" : "missing", "shown");
+    }
+    const QPoint workspace(window->width() - 40, window->height() / 2);
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, workspace);
+    const bool closedByWorkspace = waitOpened(false);
+    check("history: a click on the workspace closes the drawer", closedByWorkspace,
+          closedByWorkspace ? "closed" : "open", "closed");
+    saveShot(window->grabWindow(), "history-after-outside-click.png");
+    forceClose();
+
+    if (openDrawer()) {
+        QTest::keyClick(window, Qt::Key_Escape);
+        const bool closedByEsc = waitOpened(false);
+        check("history: Esc closes the drawer", closedByEsc, closedByEsc ? "closed" : "open", "closed");
+        forceClose();
+    }
+    if (openDrawer()) {
+        QTest::keyClick(window, Qt::Key_H, Qt::ControlModifier);
+        const bool closedByShortcut = waitOpened(false);
+        check("history: Ctrl+H closes the open drawer", closedByShortcut, closedByShortcut ? "closed" : "open", "closed");
+        forceClose();
+        QTest::keyClick(window, Qt::Key_H, Qt::ControlModifier);
+        const bool openedByShortcut = waitOpened(true);
+        check("history: Ctrl+H opens the drawer", openedByShortcut, openedByShortcut ? "open" : "closed", "open");
+    }
+
+    // No edge swipe: dragging from the left edge must not pull the drawer open.
+    forceClose();
+    const int y = window->height() / 2;
+    QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, QPoint(1, y));
+    for (int x = 10; x <= 200; x += 10) QTest::mouseMove(window, QPoint(x, y), 5);
+    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, QPoint(200, y));
+    QTest::qWait(400);
+    const qreal position = drawer->property("position").toReal();
+    check("history: no edge swipe opens the drawer", !drawer->property("visible").toBool() && position == 0.0,
+          QString::number(position), "0");
+    window->hide();
 }
 
 // ── Autocomplete of units/currencies/functions + error texts ─────────────────
