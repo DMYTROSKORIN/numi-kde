@@ -149,7 +149,8 @@ Conversions inside a line (`2 * (3 km to m) + 1`, `2 * (100 USD to EUR) + 1`) go
 and `resolveBracketedConversions`; `adoptPlainNumbers` counts plain numbers in the target unit on the MathStructure.
 `tryTemperatureExpression` (single-letter C/F/K) and `tryBaseConversion` (`255 to hex`) serve both plain lines and
 the right side of an assignment; a variable assigned from the shorthand is remembered in `temperatureVars` with its
-scale. A user variable named like a unit (`h`, `m`, `km`) is stored in libqalculate as `nv_<name>` so the unit itself
+scale. A user variable named like a unit (`h`, `m`, `km`) or like one of libqalculate's own variables (`x`, `y`, `z`, `e`;
+replacing those leaves dangling pointers and crashes the engine) is stored as `nv_<name>` so the original
 stays intact; `substituteVars` maps the bare word to it except where only a unit fits (conversion target, compound
 unit, `°C`, function call). A golden document that defines such a variable changes the meaning of the bare word for
 all its lines — keep those in `unit-named-variables.numi`.
