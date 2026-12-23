@@ -31,6 +31,11 @@ const QLatin1String kSettingsRuleDescription("Numi-KDE settings window (managed 
 const QLatin1String kLegacyRuleDescription("Numi-KDE keep above (managed)");
 const QLatin1String kMainWindowTitle("Numi-KDE");
 const QLatin1String kSettingsWindowTitle("Numi-KDE Settings");
+// Debounce between a keypress and the evaluation it triggers. It grows with the
+// time the last evaluation took (a slow document is not recomputed on every
+// keypress while the user is still typing), within these bounds.
+constexpr int kMinDebounceMs = 50;
+constexpr int kMaxDebounceMs = 300;
 }
 
 DocumentModel::DocumentModel(QObject *parent)
@@ -58,8 +63,9 @@ DocumentModel::DocumentModel(QObject *parent)
     m_defaultCurrency = settings.value("defaultCurrency", "USD").toString().toUpper();
 
     m_debounceTimer = new QTimer(this);
+    m_debounceTimer->setObjectName(QStringLiteral("evaluationDebounce"));
     m_debounceTimer->setSingleShot(true);
-    m_debounceTimer->setInterval(50); // 50ms debounce
+    m_debounceTimer->setInterval(kMinDebounceMs); // adapted to the last evaluation, see onEvaluated()
     connect(m_debounceTimer, &QTimer::timeout, this, &DocumentModel::evaluate);
 
     m_engine->configure(m_decimalPlaces, m_defaultCurrency);
@@ -373,14 +379,16 @@ void DocumentModel::evaluate()
 {
     m_engine->configure(m_decimalPlaces, m_defaultCurrency);
     m_engine->evaluate(++m_evalGeneration, m_source);
+    m_evalTimer.start();
 }
 
 void DocumentModel::onEvaluated(quint64 generation, const QList<LineResult> &qalcResults)
 {
     if (generation != m_evalGeneration) return;   // superseded while in flight
+    if (m_evalTimer.isValid())
+        m_debounceTimer->setInterval(int(qBound(qint64(kMinDebounceMs), m_evalTimer.elapsed(), qint64(kMaxDebounceMs))));
 
-    beginResetModel();
-    m_lines = qalcResults;
+    applyLines(qalcResults);
     m_errorCount = 0;
     m_resultCount = 0;
     m_total = 0.0;
@@ -425,6 +433,46 @@ void DocumentModel::onEvaluated(quint64 generation, const QList<LineResult> &qal
         }
     }
 
-    endResetModel();
     emit linesChanged();
+}
+
+// Replaces the rows with a fresh evaluation, telling the views only what changed.
+// A model reset made both ListViews (highlight overlay, results column) and the
+// width-measuring Repeater destroy and recreate every delegate on every keypress;
+// typing usually changes one or two rows, so changed rows get dataChanged and a
+// grown or shrunk document inserts or removes rows at the end.
+void DocumentModel::applyLines(const QList<LineResult> &lines)
+{
+    const int oldCount = m_lines.size();
+    const int newCount = lines.size();
+    const int common = qMin(oldCount, newCount);
+
+    QList<int> changed;
+    for (int i = 0; i < common; ++i) {
+        const LineResult &a = m_lines.at(i);
+        const LineResult &b = lines.at(i);
+        if (a.ok != b.ok || a.result != b.result || a.error != b.error
+                || a.highlightedHtml != b.highlightedHtml)
+            changed.append(i);
+    }
+
+    if (newCount > oldCount)
+        beginInsertRows({}, oldCount, newCount - 1);
+    else if (newCount < oldCount)
+        beginRemoveRows({}, newCount, oldCount - 1);
+    m_lines = lines;
+    if (newCount > oldCount)
+        endInsertRows();
+    else if (newCount < oldCount)
+        endRemoveRows();
+
+    // Contiguous runs become one signal each.
+    for (int i = 0; i < changed.size();) {
+        int j = i;
+        while (j + 1 < changed.size() && changed.at(j + 1) == changed.at(j) + 1)
+            ++j;
+        emit dataChanged(index(changed.at(i)), index(changed.at(j)),
+                         {ResultRole, OkRole, DiagnosticRole, HighlightedHtmlRole});
+        i = j + 1;
+    }
 }

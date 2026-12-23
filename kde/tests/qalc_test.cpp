@@ -29,6 +29,10 @@
 #include <QTemporaryDir>
 #include <QStandardPaths>
 #include <QQuickView>
+#include <QStyleHints>
+#include <QProcess>
+#include <QTimer>
+#include <QJsonDocument>
 #include <QQmlContext>
 #include <QQuickItem>
 #include <cstdio>
@@ -1388,6 +1392,51 @@ static void runDocumentModelSuite() {
               completions.isEmpty(), QString::number(completions.size()), "0");
     }
 
+    // ── Row-level updates instead of a model reset (audit cpu-energy #2) ─────
+    {
+        setAndWait("1 + 1\n2 + 2\n3 + 3");
+        QSignalSpy resets(&model, &QAbstractItemModel::modelReset);
+        QSignalSpy changed(&model, &QAbstractItemModel::dataChanged);
+        QSignalSpy inserted(&model, &QAbstractItemModel::rowsInserted);
+        QSignalSpy removed(&model, &QAbstractItemModel::rowsRemoved);
+        setAndWait("1 + 1\n2 + 2\n3 + 4");
+        const bool editOk = resets.isEmpty() && inserted.isEmpty() && removed.isEmpty() && changed.count() == 1
+            && changed.first().at(0).toModelIndex().row() == 2 && changed.first().at(1).toModelIndex().row() == 2
+            && model.data(model.index(2), DocumentModel::ResultRole).toString() == QStringLiteral("7");
+        check("DocumentModel: editing one line signals dataChanged for that row only, no reset", editOk,
+              QStringLiteral("resets=%1 changed=%2 inserted=%3 removed=%4").arg(resets.count()).arg(changed.count())
+                  .arg(inserted.count()).arg(removed.count()), "resets=0 changed=1 (row 2) inserted=0 removed=0");
+
+        resets.clear(); changed.clear();
+        setAndWait("1 + 1\n2 + 2\n3 + 4\n5 * 5");
+        const bool insertOk = resets.isEmpty() && inserted.count() == 1 && changed.isEmpty()
+            && inserted.first().at(1).toInt() == 3 && inserted.first().at(2).toInt() == 3
+            && model.rowCount() == 4 && model.data(model.index(3), DocumentModel::ResultRole).toString() == QStringLiteral("25");
+        check("DocumentModel: a new line is inserted as one row", insertOk,
+              QStringLiteral("resets=%1 inserted=%2 changed=%3 rows=%4").arg(resets.count()).arg(inserted.count())
+                  .arg(changed.count()).arg(model.rowCount()), "resets=0 inserted=1 (row 3) changed=0 rows=4");
+
+        resets.clear();
+        setAndWait("1 + 1");
+        const bool removeOk = resets.isEmpty() && removed.count() == 1 && removed.first().at(1).toInt() == 1
+            && removed.first().at(2).toInt() == 3 && model.rowCount() == 1;
+        check("DocumentModel: deleted lines are removed as rows", removeOk,
+              QStringLiteral("resets=%1 removed=%2 rows=%3").arg(resets.count()).arg(removed.count()).arg(model.rowCount()),
+              "resets=0 removed=1 (rows 1-3) rows=1");
+    }
+
+    // ── Debounce follows the cost of the last evaluation (audit cpu-energy #6) ─
+    {
+        auto *debounce = model.findChild<QTimer *>(QStringLiteral("evaluationDebounce"));
+        setAndWait("sum(sin(x), 1, 2 * 10^4, x)");
+        const int slow = debounce ? debounce->interval() : -1;
+        setAndWait("1 + 2");
+        const int fast = debounce ? debounce->interval() : -1;
+        check("DocumentModel: debounce grows after a slow evaluation and returns to 50 ms",
+              slow > 50 && slow <= 300 && fast >= 50 && fast < slow,
+              QStringLiteral("slow=%1 fast=%2").arg(slow).arg(fast), "50 < slow <= 300, 50 <= fast < slow");
+    }
+
     // ── Generation ID: rapid source changes ──────────────────────────────────
     {
         // Set source three times without waiting. The final linesChanged signal
@@ -1468,6 +1517,39 @@ static void runEditorSuite() {
         QString after = root->property("text").toString().trimmed();
         check("Tab with no match leaves text unchanged",
               after == before, after, before.toUtf8().constData());
+    }
+
+    // ── Cursor blink (audit cpu-energy #1) ────────────────────────────────────
+    // No endless Animation (it kept the scene graph rendering ~40 frames/s while
+    // the window was open); a timer at the platform flash rate that stops when
+    // the editor loses focus.
+    {
+        auto *textEdit = root->property("textEdit").value<QQuickItem *>();
+        textEdit->forceActiveFocus();
+        QTest::qWait(50);
+        QList<QObject *> timers, animations;
+        std::function<void(QObject *)> walk = [&](QObject *o) {
+            if (QByteArray(o->metaObject()->className()).contains("QQmlTimer")) timers << o;
+            if (o->inherits("QQuickAbstractAnimation") && o->property("running").toBool()) animations << o;
+            for (QObject *c : o->children()) walk(c);
+        };
+        walk(textEdit);
+        QObject *blink = timers.value(0);
+        const int flash = QGuiApplication::styleHints()->cursorFlashTime();
+        const bool focusedOk = animations.isEmpty() && blink
+            && blink->property("interval").toInt() == flash / 2
+            && blink->property("running").toBool() == (flash > 0);
+        check("Cursor blinks with a platform-rate timer, no running animation", focusedOk,
+              QStringLiteral("animations=%1 timer=%2 interval=%3 running=%4").arg(animations.size()).arg(blink != nullptr)
+                  .arg(blink ? blink->property("interval").toInt() : -1).arg(blink && blink->property("running").toBool()),
+              "animations=0, timer running at cursorFlashTime/2");
+        textEdit->setFocus(false);
+        QTest::qWait(50);
+        const bool stopped = blink && !blink->property("running").toBool();
+        check("Cursor blink stops when the editor loses focus", stopped,
+              blink ? QStringLiteral("running=%1").arg(blink->property("running").toBool()) : QStringLiteral("no timer"), "running=false");
+        textEdit->forceActiveFocus();
+        QTest::qWait(50);
     }
 
     // ── Tab queries getCompletions with the current word ─────────────────────
@@ -1965,6 +2047,10 @@ static void runGoldenSuite(bool record) {
         QalcBridge bridge;
         bridge.setDecimalPlaces(decimals);
         const QList<LineResult> results = bridge.evaluateDocument(lines.join(QLatin1Char('\n')));
+        // Evaluated again after a variant with an extra line, every line comes
+        // from the per-line cache (or is recalculated): same output either way.
+        bridge.evaluateDocument(lines.join(QLatin1Char('\n')) + QStringLiteral("\n1 + 1"));
+        const QList<LineResult> cachedResults = bridge.evaluateDocument(lines.join(QLatin1Char('\n')));
 
         QStringList actual;
         for (const LineResult &r : results) actual << goldenLineOutput(r);
@@ -1993,6 +2079,21 @@ static void runGoldenSuite(bool record) {
         if (!same && firstDiff.isEmpty())
             firstDiff = QStringLiteral("%1 lines, expected %2").arg(actual.size()).arg(expected.size());
         check(qPrintable(QStringLiteral("golden: %1").arg(name)), same, firstDiff, "matches .expected");
+
+        QStringList cachedActual;
+        for (const LineResult &r : cachedResults) cachedActual << goldenLineOutput(r);
+        // Lines reading the clock may legitimately differ by a second between runs.
+        static const QRegularExpression clockRx(QStringLiteral(R"(\b(?:now|time)\b)"), QRegularExpression::CaseInsensitiveOption);
+        bool cachedSame = cachedActual.size() == actual.size();
+        QString cachedDiff;
+        for (int i = 0; cachedSame && i < actual.size(); ++i) {
+            if (actual.at(i) != cachedActual.at(i) && !clockRx.match(lines.value(i)).hasMatch()) {
+                cachedSame = false;
+                cachedDiff = QStringLiteral("line %1 '%2': first '%3', again '%4'")
+                                 .arg(i + 1).arg(lines.value(i), actual.at(i), cachedActual.at(i));
+            }
+        }
+        check(qPrintable(QStringLiteral("golden (re-evaluated): %1").arg(name)), cachedSame, cachedDiff, "same as the first run");
     }
 }
 
@@ -2090,6 +2191,79 @@ static void runEngineStressSuite() {
               bridge->highlightLine(QStringLiteral("# note")).contains("<span") && bridge->getCompletion(QStringLiteral("kil")).startsWith("kil"),
               bridge->getCompletion(QStringLiteral("kil")), "kil…");
     }
+
+    // 3. Per-line result cache (audit cpu-energy #4): a heavy line is not
+    //    calculated again while the user types below it, and nothing stale is
+    //    ever served when the lines above, the variables, the poisoned lines,
+    //    the settings or the rates change.
+    {
+        bridge->setDecimalPlaces(3);
+        const QString heavy = QStringLiteral("sum(sin(x), 1, 3 * 10^4, x)");
+        QElapsedTimer t; t.start();
+        const QList<LineResult> first = bridge->evaluateDocument(heavy + QStringLiteral("\n2 + 2"));
+        const qint64 firstMs = t.elapsed();
+        t.restart();
+        const QList<LineResult> typed = bridge->evaluateDocument(heavy + QStringLiteral("\n2 + 23"));
+        const qint64 typedMs = t.elapsed();
+        check("cache: typing below a heavy line does not recalculate it",
+              first.size() == 2 && typed.size() == 2 && typed.at(0).result == first.at(0).result
+                  && typed.at(1).result == QStringLiteral("25") && typedMs * 3 < firstMs,
+              QStringLiteral("%1 ms then %2 ms, '%3' / '%4'").arg(firstMs).arg(typedMs)
+                  .arg(first.value(0).result, typed.value(0).result),
+              "second run < 1/3 of the first, same heavy result, 25");
+
+        t.restart();
+        const QList<LineResult> above = bridge->evaluateDocument(QStringLiteral("1 + 12\n") + heavy);
+        const qint64 aboveMs = t.elapsed();
+        check("cache: typing above a line that uses no variable does not recalculate it",
+              above.size() == 2 && above.at(1).result == first.at(0).result && aboveMs * 3 < firstMs,
+              QStringLiteral("%1 ms (first run %2 ms)").arg(aboveMs).arg(firstMs), "< 1/3 of the first run");
+
+        // Same document, evaluated before and after another one that shares
+        // lines with it, must give the same answers.
+        auto stable = [&](const char *name, const QString &doc, const QString &other) {
+            const QList<LineResult> before = bridge->evaluateDocument(doc);
+            bridge->evaluateDocument(other);
+            const QList<LineResult> after = bridge->evaluateDocument(doc);
+            QStringList a, b;
+            for (const LineResult &r : before) a << goldenLineOutput(r);
+            for (const LineResult &r : after) b << goldenLineOutput(r);
+            check(name, a == b, b.join(QStringLiteral(" | ")), qPrintable(a.join(QStringLiteral(" | "))));
+        };
+        stable("cache: a changed assignment above is not served from the cache",
+               QStringLiteral("a = 5\na * 3"), QStringLiteral("a = 2\na * 3"));
+        stable("cache: a unit-named variable defined below changes the line above",
+               QStringLiteral("10 h to min\nh = 2"), QStringLiteral("10 h to min"));
+        stable("cache: a variable defined below and used above",
+               QStringLiteral("price * 2\nprice = 4"), QStringLiteral("price * 2"));
+
+        const QList<LineResult> skipped = bridge->evaluateDocument(QStringLiteral("x1 = 3\nx1 + 1"), {}, {0});
+        const QList<LineResult> lifted = bridge->evaluateDocument(QStringLiteral("x1 = 3\nx1 + 1"));
+        check("cache: lifting a poisoned line recalculates the lines below it",
+              skipped.size() == 2 && lifted.size() == 2 && lifted.at(1).result == QStringLiteral("4"),
+              lifted.value(1).result, "4");
+
+        bridge->setDecimalPlaces(2);
+        const QString third2 = bridge->evaluateDocument(QStringLiteral("1/3")).value(0).result;
+        bridge->setDecimalPlaces(4);
+        const QString third4 = bridge->evaluateDocument(QStringLiteral("1/3")).value(0).result;
+        check("cache: decimal places are part of the key", third2 == QStringLiteral("0.33") && third4 == QStringLiteral("0.3333"),
+              third2 + " / " + third4, "0.33 / 0.3333");
+        bridge->setDecimalPlaces(2);
+
+        const QString eurBefore = bridge->evaluateDocument(QStringLiteral("100 USD to EUR")).value(0).result;
+        bridge->applyFiatRates(QJsonObject{{QStringLiteral("EUR"), 2.5}});
+        const QString eurChanged = bridge->evaluateDocument(QStringLiteral("100 USD to EUR")).value(0).result;
+        bridge->applyFiatRates(QJsonObject{{QStringLiteral("EUR"), 1.25}});
+        check("cache: new exchange rates are not answered from the cache",
+              !eurBefore.isEmpty() && eurChanged != eurBefore && eurChanged.contains(QStringLiteral("40")),
+              eurBefore + " -> " + eurChanged, "EUR 80 -> EUR 40");
+
+        t.restart();
+        const QList<LineResult> clock1 = bridge->evaluateDocument(QStringLiteral("t0 = now\nt0 + 1 s"));
+        check("cache: lines below a clock reading are always recalculated",
+              clock1.size() == 2 && clock1.at(1).ok, clock1.value(1).result, "a time");
+    }
 }
 
 // ── Engine process: protocol, supersede, stall recovery, crash recovery ─────
@@ -2110,6 +2284,39 @@ static QList<LineResult> evaluateAndWait(EngineClient &engine, quint64 gen, cons
 }
 
 static void runEngineProcessSuite() {
+    // Progress events are rate-limited (audit cpu-energy #5): one message per
+    // line used to cost a wakeup and a JSON round in both processes.
+    {
+        QProcess proc;
+        proc.start(EngineClient::enginePath(), {});
+        proc.waitForStarted(5000);
+        QStringList doc;
+        for (int i = 0; i < 300; ++i) doc << QStringLiteral("%1 + %2 * 3").arg(i).arg(i + 1);
+        const QJsonObject req{{QStringLiteral("op"), QStringLiteral("evaluate")}, {QStringLiteral("id"), 7},
+                              {QStringLiteral("source"), doc.join(QLatin1Char('\n'))}, {QStringLiteral("skip"), QJsonArray()}};
+        proc.write(QJsonDocument(req).toJson(QJsonDocument::Compact) + '\n');
+        QElapsedTimer t; t.start();
+        int progressEvents = 0;
+        bool done = false;
+        int lines = 0;
+        while (!done && t.elapsed() < 20000 && proc.waitForReadyRead(20000)) {
+            while (proc.canReadLine()) {
+                const QJsonObject m = QJsonDocument::fromJson(proc.readLine()).object();
+                if (m.value(QStringLiteral("ev")).toString() == QStringLiteral("progress")) ++progressEvents;
+                else if (m.value(QStringLiteral("id")).toInt() == 7 && m.contains(QStringLiteral("lines"))) {
+                    lines = m.value(QStringLiteral("lines")).toArray().size();
+                    done = true;
+                }
+            }
+        }
+        const qint64 ms = t.elapsed();
+        proc.closeWriteChannel();
+        proc.waitForFinished(3000);
+        check("engine: progress events are rate-limited (at most one per 250 ms)",
+              done && lines == 300 && progressEvents <= ms / 250 + 2,
+              QStringLiteral("%1 events in %2 ms for %3 lines").arg(progressEvents).arg(ms).arg(lines), "<= ms/250 + 2, 300 lines");
+    }
+
     EngineClient engine;
     engine.setWatchdogMs(1500);
     check("engine: binary found next to the test binary / in libexec", QFile::exists(EngineClient::enginePath()),
@@ -2147,6 +2354,8 @@ static void runEngineProcessSuite() {
         restarted.wait(5000);
         check("engine: process is restarted after a stall", restarted.count() >= 1 && engine.isRunning(),
               QStringLiteral("restarts=%1 running=%2").arg(restarted.count()).arg(engine.isRunning()), "restarts>=1 running");
+        check("engine: the poisoned line is the one that stalled", ok && r.size() == 3 && r.at(0).ok && r.at(2).ok,
+              ok && r.size() == 3 ? QStringLiteral("%1 %2 %3").arg(r.at(0).ok).arg(r.at(1).ok).arg(r.at(2).ok) : "n/a", "1 0 1");
 
         // Same document again: the poisoned line is skipped, the rest computes normally and fast.
         t.restart();

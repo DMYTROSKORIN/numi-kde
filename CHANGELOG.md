@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Performance
+
+- **Idle window no longer burns CPU.** The cursor blinked through an endless animation that kept Qt Quick rendering about 40 frames per second while the window was open (1.8 % CPU, 123 wakeups/s idle). It now blinks like the Breeze cursor, at the system rate, and stops when the editor loses focus.
+- **Typing updates only the rows that changed.** Every keypress rebuilt the whole result and highlight columns; now changed lines are updated and new or deleted lines inserted or removed.
+- **Faster recalculation.** libqalculate is called on the engine thread directly instead of through its polling worker thread (results appear several times sooner); a line whose result cannot have changed is not calculated again, so one slow line no longer keeps a CPU core busy while you type elsewhere; progress messages from the engine are sent at most four times a second; the delay before recalculating follows how long the last calculation took.
+
 ## 0.1.91 - 2026-12-03
 
 ### Fix

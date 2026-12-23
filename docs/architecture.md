@@ -51,7 +51,7 @@ Inside the engine libqalculate itself gets 3 s per line (`kLineTimeoutMs`); the 
 | Direction | Message |
 |-----------|---------|
 | GUI → engine | `configure {decimals, currency}`, `evaluate {source, skip[]}`, `cancel {target}`, `completions {context}`, `completion {prefix}`, `highlight {line}`, `ping`, `_crash` (tests) — all with an integer `id` |
-| engine → GUI | replies carry the request `id`; `evaluate` streams `{ev:"progress", id, index}` per finished line, then `{id, lines:[LineResult…]}`; unsolicited `{ev:"ready", version}`, `{ev:"ratesUpdated"}`, `{ev:"networkStatus", value}` |
+| engine → GUI | replies carry the request `id`; `evaluate` streams `{ev:"progress", id, index}` (index of the last finished line, at most every 250 ms), then `{id, lines:[LineResult…]}`; unsolicited `{ev:"ready", version}`, `{ev:"ratesUpdated"}`, `{ev:"networkStatus", value}` |
 
 Request ids come from one counter for every message type so a `configure` reply can never be mistaken
 for an evaluation reply. The engine is located via `$NUMI_KDE_ENGINE`, next to the GUI binary
@@ -74,11 +74,11 @@ for an evaluation reply. The engine is located via `$NUMI_KDE_ENGINE`, next to t
 ```text
 QML EditorPane.onTextChanged
   -> documentModel.source = text
-  -> DocumentModel::setSource()            50 ms debounce, ++generation
+  -> DocumentModel::setSource()            debounce 50…300 ms (time of the last evaluation), ++generation
   -> EngineClient::evaluate(generation)    cancel older in-flight ids, send evaluate (+ poisoned skip list)
-  -> engine: QalcBridge::evaluateDocument  per line, progress event after each
+  -> engine: QalcBridge::evaluateDocument  per line (unchanged lines from the line cache), progress ≤ 4/s
   -> engine reply {lines}                  EngineClient::evaluated(generation, lines)
-  -> DocumentModel::onEvaluated()          drops superseded generations, beginResetModel/endResetModel
+  -> DocumentModel::onEvaluated()          drops superseded generations; dataChanged for changed rows, insert/remove at the end
   -> ResultsPane / EditorPane overlay      render result and highlighted HTML per row
 ```
 
@@ -86,13 +86,18 @@ QML EditorPane.onTextChanged
 
 1. blank / `#` comment → empty result;
 2. superseded (`abortCalculation()` flag) or poisoned (`skipLines`) → skipped;
+   line cache: a line without `=` that does not read the clock is taken from the previous run when its key matches —
+   the text of the line and of every line above it, poisoned flags, the document's variable names, decimals and
+   default currency (new rates clear the cache); assignments always run because they define variables;
 3. explicit division by zero → *Division by zero*;
 4. `tryEvaluateCurrencyExpr()` — mixed-currency arithmetic and `X CUR to CUR` with Frankfurter/CoinGecko rates;
 5. temperature conversion with the absolute-zero check;
 6. `tryDateDifference()`, `tryDateArithmetic()`, `tryTimeArithmetic()` — dates as `DD.MM.YYYY` / `DD.MM.YY`, named dates, spans;
 7. percent forms (`20% of 500`, `500 + 10%`);
 8. assignments `Name = expr` / `Name := expr` (multi-word names normalised to underscores internally);
-9. everything else → `libqalculate::calculate()` with a 3 s timeout.
+9. everything else → `libqalculate::calculate()` with a 3 s timeout, called synchronously under
+   `startControl(ms)`/`stopControl()` (`calculateWithTimeout`): the timed overload runs on libqalculate's own thread and
+   polls it every millisecond, which cost ≥ 1 ms and several wakeups per call.
 
 Preprocessing also covers case-insensitive fiat symbols, incomplete-input suppression (`500/`, `600 USD to`)
 and junk-text lines (no digits → no result, no error).

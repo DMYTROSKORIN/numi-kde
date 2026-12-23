@@ -277,6 +277,7 @@ bool QalcBridge::updateUsdAliasUnit(const QString &name, double usdPerUnit, Unit
 void QalcBridge::applyFiatRates(const QJsonObject &rates) {
     QMutexLocker locker(&m_calcMutex);
     m_nameIndexDirty = true;
+    m_lineCache.clear();   // cached results used the old rates
 
     Unit *usd = m_calc->getUnit("USD");
     if (!usd) return;
@@ -314,6 +315,7 @@ void QalcBridge::applyFiatRates(const QJsonObject &rates) {
 void QalcBridge::applyCryptoRates(const QJsonObject &rates) {
     QMutexLocker locker(&m_calcMutex);
     m_nameIndexDirty = true;
+    m_lineCache.clear();   // cached results used the old rates
 
     Unit *usd = m_calc->getUnit("USD");
     if (!usd) return;
@@ -816,6 +818,23 @@ static QString takeCalculationError(Calculator *calc)
     return first;
 }
 
+// Calculates on the calling thread under libqalculate's time control.
+// Calculator::calculate(..., msecs, ...) runs the expression on libqalculate's
+// own worker thread and polls it about once per millisecond, so every call cost
+// at least ~1 ms of wall time and several context switches even for "2+2".
+// Same timeout, same result, no second thread (see the threading contract).
+static void calculateWithTimeout(Calculator *calc, MathStructure *result, const std::string &expression,
+                                 int msecs, const EvaluationOptions &eo)
+{
+    struct ControlGuard {
+        Calculator *calc;
+        ~ControlGuard() { calc->stopControl(); }
+    };
+    calc->startControl(msecs);
+    ControlGuard guard{calc};
+    *result = calc->calculate(expression, eo);
+}
+
 static bool hasCalculationError(Calculator *calc)
 {
     return !takeCalculationError(calc).isEmpty();
@@ -880,7 +899,7 @@ double QalcBridge::usdRateForSymbol(const QString &symbol, bool *ok) const
 
     m_calc->clearMessages();
     MathStructure rateResult;
-    m_calc->calculate(&rateResult, QStringLiteral("1 %1 to USD").arg(normalized).toStdString(), kLineTimeoutMs, eo);
+    calculateWithTimeout(m_calc, &rateResult, QStringLiteral("1 %1 to USD").arg(normalized).toStdString(), kLineTimeoutMs, eo);
     if (m_calc->aborted() || hasCalculationError(m_calc) || rateResult.isUndefined() || rateResult.isInfinite()) {
         *ok = false;
         return 0.0;
@@ -1183,7 +1202,7 @@ QString QalcBridge::highlightLine(const QString &line) const
 }
 
 QList<LineResult> QalcBridge::evaluateDocument(const QString &source,
-                                               const std::function<void(int)> &progress,
+                                               const std::function<void(int)> &reportProgress,
                                                const QSet<int> &skipLines) {
     QMutexLocker locker(&m_calcMutex);
     m_abortRequested.store(false);
@@ -1374,7 +1393,7 @@ QList<LineResult> QalcBridge::evaluateDocument(const QString &source,
     auto numberOf = [&](const QString &expression, double *value) -> bool {
         m_calc->clearMessages();
         MathStructure r;
-        m_calc->calculate(&r, expression.toStdString(), kHelperTimeoutMs, eo);
+        calculateWithTimeout(m_calc, &r, expression.toStdString(), kHelperTimeoutMs, eo);
         const bool failed = m_calc->aborted() || hasCalculationError(m_calc);
         if (failed || !r.isNumber() || r.number().hasImaginaryPart())
             return false;
@@ -1675,7 +1694,7 @@ QList<LineResult> QalcBridge::evaluateDocument(const QString &source,
             return false;
         m_calc->clearMessages();
         MathStructure quantity;
-        m_calc->calculate(&quantity, QStringLiteral("%1 to %2").arg(left, unit).toStdString(), kHelperTimeoutMs, eo);
+        calculateWithTimeout(m_calc, &quantity, QStringLiteral("%1 to %2").arg(left, unit).toStdString(), kHelperTimeoutMs, eo);
         if (m_calc->aborted() || hasCalculationError(m_calc))
             return false;
         *coefficient = ratio;
@@ -1698,11 +1717,11 @@ QList<LineResult> QalcBridge::evaluateDocument(const QString &source,
         const QString converted = QStringLiteral("(%1) to %2").arg(expression, finalUnit);
         m_calc->clearMessages();
         MathStructure sum;
-        m_calc->calculate(&sum, expression.toStdString(), kHelperTimeoutMs, eo);
+        calculateWithTimeout(m_calc, &sum, expression.toStdString(), kHelperTimeoutMs, eo);
         if (m_calc->aborted() || hasCalculationError(m_calc))
             return converted;
         MathStructure one;
-        m_calc->calculate(&one, QStringLiteral("1 %1").arg(unit).toStdString(), kHelperTimeoutMs, eo);
+        calculateWithTimeout(m_calc, &one, QStringLiteral("1 %1").arg(unit).toStdString(), kHelperTimeoutMs, eo);
         if (m_calc->aborted() || hasCalculationError(m_calc))
             return converted;
         auto amountIn = [&](MathStructure quantity, Number *amount) {
@@ -2060,10 +2079,62 @@ QList<LineResult> QalcBridge::evaluateDocument(const QString &source,
         return true;
     };
 
+    // ── Per-line result cache ────────────────────────────────────────────────
+    // Every keypress re-evaluates the whole document. A line whose result cannot
+    // have changed is taken from the previous run instead of being calculated
+    // again: one heavy line (3 s timeout) used to keep a core busy for as long as
+    // the user typed anywhere else. The key chains the text of the line and of
+    // every line above it (so the same variables are defined), the poisoned
+    // flags, the variable names of the whole document (a variable named like a
+    // unit changes that word everywhere), and the settings; rates clear the
+    // cache. A line that names no variable only needs its own text. Assignments always run, because they define variables for later
+    // lines. A line that reads the clock is never cached, and nothing is cached
+    // below an assignment that does.
+    static const QRegularExpression volatileWordRx(
+        QStringLiteral(R"(\b(?:now|time|today|tomorrow|yesterday|rand\w*|random|date\w*|timestamp|clock)\b)"),
+        QRegularExpression::CaseInsensitiveOption);
+    size_t cacheBase = qHashMulti(0, m_decimalPlaces, m_defaultCurrency);
+    for (auto it = m_displayToInternal.constBegin(); it != m_displayToInternal.constEnd(); ++it)
+        cacheBase = qHashMulti(cacheBase, it.key(), it.value());
+    for (const QString &name : std::as_const(conflictingInternalNames))
+        cacheBase = qHashMulti(cacheBase, name);
+    size_t cacheChain = cacheBase;
+    // Only assignments change the calculator's state, and only through the
+    // document's variables: a line that names none of them does not depend on
+    // the lines above and is keyed by its own text (edits above keep it cached).
+    static const QRegularExpression cacheWordRx(QStringLiteral(R"([\p{L}_][\p{L}\d_]*)"),
+                                                QRegularExpression::UseUnicodePropertiesOption);
+    auto namesUserVariable = [&](const QString &text) {
+        for (const QString &disp : std::as_const(multiWordDisplayNames))
+            if (text.contains(disp)) return true;
+        for (auto it = cacheWordRx.globalMatch(text); it.hasNext();) {
+            const QString word = it.next().captured(0);
+            if (m_displayToInternal.contains(word) || m_internalToDisplay.contains(word)
+                    || temperatureVars.contains(word))
+                return true;
+        }
+        return false;
+    };
+    bool volatilePrefix = false;
+    QHash<size_t, LineResult> nextLineCache;
+    int cacheIndex = -1;          // line whose result is stored under cacheKey when it finishes
+    size_t cacheKey = 0;
+    const std::function<void(int)> progress = [&](int index) {
+        if (index == cacheIndex)
+            nextLineCache.insert(cacheKey, results.at(index));
+        if (reportProgress)
+            reportProgress(index);
+    };
+
     for (const QString &rawLine : lines) {
         LineResult res;
         res.ok = false;
         QString trimmed = rawLine.trimmed();
+        cacheChain = qHashMulti(cacheChain, rawLine, skipLines.contains(results.size()));
+        const bool readsClock = volatileWordRx.match(trimmed).hasMatch();
+        if (readsClock && trimmed.contains(QLatin1Char('=')))
+            volatilePrefix = true;   // a variable holds the time now: anything below may use it
+        cacheIndex = -1;
         const QString totalKey = totalKeyForExpression(trimmed);
 
         res.highlightedHtml = m_highlighter->highlightLine(rawLine, singleWordVars, multiWordVarsSorted);
@@ -2093,6 +2164,21 @@ QList<LineResult> QalcBridge::evaluateDocument(const QString &source,
             results.append(res);
             if (progress) progress(results.size() - 1);
             continue;
+        }
+
+        if (!volatilePrefix && !readsClock && !trimmed.contains(QLatin1Char('='))) {
+            const size_t key = namesUserVariable(trimmed) ? cacheChain : qHashMulti(cacheBase, rawLine, 0x6c696e65);
+            const auto cached = m_lineCache.constFind(key);
+            if (cached != m_lineCache.constEnd()) {
+                LineResult hit = *cached;
+                hit.highlightedHtml = res.highlightedHtml;
+                nextLineCache.insert(key, hit);
+                results.append(hit);
+                if (reportProgress) reportProgress(results.size() - 1);
+                continue;
+            }
+            cacheIndex = results.size();
+            cacheKey = key;
         }
 
         // Preprocess input for libqalculate compatibility
@@ -2450,7 +2536,7 @@ QList<LineResult> QalcBridge::evaluateDocument(const QString &source,
                             temperatureVars.insert(displayName, tempScale);
                         const QString assignment = QStringLiteral("%1 := %2").arg(internalName).arg(tempValue, 0, 'g', 15);
                         MathStructure assigned;
-                        m_calc->calculate(&assigned, assignment.toStdString(), kLineTimeoutMs, eo);
+                        calculateWithTimeout(m_calc, &assigned, assignment.toStdString(), kLineTimeoutMs, eo);
                         res.ok = true;
                         res.result = tempDisplay;
                         // A number shown in another base stays out of the total, as on its own line.
@@ -2483,7 +2569,7 @@ QList<LineResult> QalcBridge::evaluateDocument(const QString &source,
                                             .arg(internalName)
                                             .arg(numVal, 0, 'g', 15);
                         MathStructure tmp;
-                        m_calc->calculate(&tmp, qa.toStdString(), kLineTimeoutMs, eo);
+                        calculateWithTimeout(m_calc, &tmp, qa.toStdString(), kLineTimeoutMs, eo);
                         res.ok = true;
                         res.result = currResult;
                         res.hasNumericValue = true;
@@ -2499,7 +2585,7 @@ QList<LineResult> QalcBridge::evaluateDocument(const QString &source,
             try {
                 m_calc->clearMessages();
                 MathStructure rhsResult;
-                m_calc->calculate(&rhsResult, rhs.toStdString(), kLineTimeoutMs, eo);
+                calculateWithTimeout(m_calc, &rhsResult, rhs.toStdString(), kLineTimeoutMs, eo);
                 const QString rhsError = takeCalculationError(m_calc);
                 if (m_calc->aborted() || !rhsError.isEmpty() || rhsResult.isUndefined() || rhsResult.isInfinite()) {
                     res.ok = false;
@@ -2508,7 +2594,7 @@ QList<LineResult> QalcBridge::evaluateDocument(const QString &source,
                     // Set the variable in the calculator using the internal (underscore) name.
                     QString assignment = QString("%1 := %2").arg(internalName, rhs);
                     MathStructure _assignTmp;
-                    m_calc->calculate(&_assignTmp, assignment.toStdString(), kLineTimeoutMs, eo);
+                    calculateWithTimeout(m_calc, &_assignTmp, assignment.toStdString(), kLineTimeoutMs, eo);
 
                     if (rhsResult.isNumber() && !rhsResult.number().hasImaginaryPart()) {
                         double v = rhsResult.number().floatValue();
@@ -2540,7 +2626,7 @@ QList<LineResult> QalcBridge::evaluateDocument(const QString &source,
                                 m_varNumericValue[displayName] = numericForVar;
                                 QString numAssignment = QString("%1 := %2").arg(internalName).arg(numericForVar, 0, 'g', 15);
                                 MathStructure _numTmp;
-                                m_calc->calculate(&_numTmp, numAssignment.toStdString(), kLineTimeoutMs, eo);
+                                calculateWithTimeout(m_calc, &_numTmp, numAssignment.toStdString(), kLineTimeoutMs, eo);
                                 res.hasNumericValue = true;
                                 res.numericValue = numericForVar;
                                 res.totalKey = totalKey;
@@ -2588,7 +2674,7 @@ QList<LineResult> QalcBridge::evaluateDocument(const QString &source,
             try {
                 m_calc->clearMessages();
                 MathStructure result;
-                m_calc->calculate(&result, line.toStdString(), kLineTimeoutMs, eo);
+                calculateWithTimeout(m_calc, &result, line.toStdString(), kLineTimeoutMs, eo);
                 const QString calcError = takeCalculationError(m_calc);
                 if (m_calc->aborted() || !calcError.isEmpty() || result.isUndefined() || result.isInfinite()) {
                     res.ok = false;
@@ -2690,6 +2776,12 @@ QList<LineResult> QalcBridge::evaluateDocument(const QString &source,
         results.append(res);
         if (progress) progress(results.size() - 1);
     }
+
+    // A superseded run stopped early: keep what the previous run knew as well.
+    if (m_abortRequested.load() && m_lineCache.size() < 4096)
+        m_lineCache.insert(nextLineCache);
+    else
+        m_lineCache = std::move(nextLineCache);
 
     if (m_nameIndexDirty)
         rebuildNameIndexLocked();

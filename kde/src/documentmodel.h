@@ -4,6 +4,7 @@
 #include <QString>
 #include <QVariantList>
 #include <QTimer>
+#include <QElapsedTimer>
 #include "lineresult.h"
 
 class EngineClient;
@@ -84,6 +85,7 @@ signals:
 private:
     void evaluate();
     void onEvaluated(quint64 generation, const QList<LineResult> &lines);
+    void applyLines(const QList<LineResult> &lines);
     bool applyKWinRules(bool keepAbove);
     static QString autostartPath();
     static QString legacyAutostartPath();
@@ -101,4 +103,5 @@ private:
     bool m_keepAbove = true;
     QTimer *m_debounceTimer;
     quint64 m_evalGeneration = 0;
+    QElapsedTimer m_evalTimer;   // started by evaluate(), read when its result arrives
 };

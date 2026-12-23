@@ -96,7 +96,9 @@ DocumentModel → EngineClient ── JSON lines ──▶ EngineServer → one-
   finished line → kill, report *Calculation took too long*, **poison** the line text (sent as `skip` until edited),
   respawn with backoff 150 ms…5 s; sync completions/highlight capped at 400 ms; engine found via `$NUMI_KDE_ENGINE`,
   next to the binary, `<bindir>/../libexec`, compile-time libexec, `/usr/libexec`.
-- **Engine**: per-line libqalculate timeout 3 s; exits with `_Exit(0)` on stdin EOF (never destroys the Calculator).
+- **Engine**: per-line libqalculate timeout 3 s (synchronous `calculateWithTimeout`, never the timed `calculate` overload
+  that spins a second thread); per-line result cache in `evaluateDocument`; progress events at most every 250 ms;
+  exits with `_Exit(0)` on stdin EOF (never destroys the Calculator).
 - Protocol reference: `kde/src/engineprotocol.h`. `_crash` op exists for tests only.
 
 ### C++ Sources (`kde/src/`)
@@ -131,12 +133,12 @@ DocumentModel → EngineClient ── JSON lines ──▶ EngineServer → one-
 ```
 EditorPane.onTextChanged
   → documentModel.source = text            [QML]
-  → DocumentModel::setSource()             [50 ms debounce, ++generation]
+  → DocumentModel::setSource()             [debounce 50…300 ms after the last evaluation time, ++generation]
   → EngineClient::evaluate(generation)     [cancel older ids; evaluate + poisoned skip list]
   → engine: QalcBridge::evaluateDocument   per line: blank/comment → skip flags → division by zero →
       currency expr → temperature → dates/time → percent → assignment → libqalculate::calculate (3 s)
   → engine replies {id, lines}; EngineClient::evaluated(generation, lines)
-  → DocumentModel::onEvaluated()           [drops superseded generations, model reset → QML update]
+  → DocumentModel::onEvaluated()           [drops superseded generations, dataChanged / insert / remove rows → QML]
 ```
 
 Arithmetic after a conversion (`2100 EUR to AED +150`, `1 km to m * 2`, `100 F to C + 5`): libqalculate reads
