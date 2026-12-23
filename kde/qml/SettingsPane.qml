@@ -12,6 +12,10 @@ Item {
     Accessible.name: qsTr("Numi-KDE settings")
 
     property var appWindow: null
+    // C++ objects passed explicitly (null in the accessibility test).
+    required property var documentModel
+    required property var shortcutManager
+    required property var updateChecker
 
     // Propagate layout's natural size so SettingsWindow can size itself to content
     implicitWidth:  col.implicitWidth
@@ -25,30 +29,30 @@ Item {
         // ── Toggles ──────────────────────────────────────────────────
         Controls.CheckBox {
             text: qsTr("Always on top")
-            checked: appWindow ? appWindow.alwaysOnTop : true
-            onToggled: if (appWindow) appWindow.alwaysOnTop = checked
+            checked: root.appWindow ? root.appWindow.alwaysOnTop : true
+            onToggled: if (root.appWindow) root.appWindow.alwaysOnTop = checked
         }
         Controls.CheckBox {
             text: qsTr("Launch at login")
-            checked: documentModel ? documentModel.autostart : false
-            onToggled: if (documentModel) documentModel.autostart = checked
+            checked: root.documentModel ? root.documentModel.autostart : false
+            onToggled: if (root.documentModel) root.documentModel.autostart = checked
         }
         Controls.CheckBox {
             text: qsTr("Show result separator")
-            checked: appWindow ? appWindow.showResultsSeparator : true
-            onToggled: if (appWindow) appWindow.showResultsSeparator = checked
+            checked: root.appWindow ? root.appWindow.showResultsSeparator : true
+            onToggled: if (root.appWindow) root.appWindow.showResultsSeparator = checked
         }
 
         Controls.CheckBox {
             text: qsTr("Esc hides the window")
-            checked: appWindow ? appWindow.escHidesWindow : true
-            onToggled: if (appWindow) appWindow.escHidesWindow = checked
+            checked: root.appWindow ? root.appWindow.escHidesWindow : true
+            onToggled: if (root.appWindow) root.appWindow.escHidesWindow = checked
         }
 
         Controls.CheckBox {
             text: qsTr("Install updates automatically")
-            checked: updateChecker ? updateChecker.autoInstallUpdates : true
-            onToggled: if (updateChecker) updateChecker.setAutoInstallUpdates(checked)
+            checked: root.updateChecker ? root.updateChecker.autoInstallUpdates : true
+            onToggled: if (root.updateChecker) root.updateChecker.setAutoInstallUpdates(checked)
         }
 
         Controls.MenuSeparator { Layout.fillWidth: true }
@@ -60,8 +64,8 @@ Item {
             Controls.SpinBox {
                 Accessible.name: fontSizeLabel.text
                 from: 11; to: 24
-                value: appWindow ? appWindow.fontSize : 16
-                onValueModified: if (appWindow) appWindow.fontSize = value
+                value: root.appWindow ? root.appWindow.fontSize : 16
+                onValueModified: if (root.appWindow) root.appWindow.fontSize = value
             }
         }
         RowLayout {
@@ -72,8 +76,8 @@ Item {
                 Accessible.description: qsTr("Width of the result column in pixels")
                 from: 80; to: 720
                 stepSize: 4
-                value: appWindow ? appWindow.resultWidth : 124
-                onValueModified: if (appWindow) appWindow.resultWidth = value
+                value: root.appWindow ? root.appWindow.resultWidth : 124
+                onValueModified: if (root.appWindow) root.appWindow.resultWidth = value
             }
         }
         RowLayout {
@@ -82,8 +86,8 @@ Item {
             Controls.SpinBox {
                 Accessible.name: decimalsLabel.text
                 from: 0; to: 10
-                value: appWindow ? appWindow.decimalPlaces : 3
-                onValueModified: if (appWindow) appWindow.decimalPlaces = value
+                value: root.appWindow ? root.appWindow.decimalPlaces : 3
+                onValueModified: if (root.appWindow) root.appWindow.decimalPlaces = value
             }
         }
 
@@ -97,14 +101,14 @@ Item {
                 Accessible.name: currencyLabel.text
                 Accessible.description: qsTr("Three-letter currency code used when currencies are mixed, for example USD")
                 implicitWidth: 72
-                text: documentModel ? documentModel.defaultCurrency : "USD"
+                text: root.documentModel ? root.documentModel.defaultCurrency : "USD"
                 maximumLength: 5
                 validator: RegularExpressionValidator { regularExpression: /[A-Za-z]{0,5}/ }
                 placeholderText: "USD"
                 onEditingFinished: {
-                    if (documentModel)
-                        documentModel.defaultCurrency = text.toUpperCase()
-                    text = documentModel ? documentModel.defaultCurrency : "USD"
+                    if (root.documentModel)
+                        root.documentModel.defaultCurrency = text.toUpperCase()
+                    text = root.documentModel ? root.documentModel.defaultCurrency : "USD"
                 }
             }
         }
@@ -126,17 +130,17 @@ Item {
                 showClearButton: false
                 Accessible.name: hotkeyLabel.text
                 Accessible.description: qsTr("Shortcut that shows or hides Numi-KDE from anywhere; also editable in System Settings, Shortcuts")
-                keySequence: shortcutManager ? shortcutManager.sequence : "Ctrl+Alt+1"
+                keySequence: root.shortcutManager ? root.shortcutManager.sequence : "Ctrl+Alt+1"
                 onKeySequenceModified: {
-                    if (shortcutManager)
-                        shortcutManager.applyKeySequence(keySequence)
+                    if (root.shortcutManager)
+                        root.shortcutManager.applyKeySequence(keySequence)
                 }
             }
 
             Controls.Label {
                 Layout.fillWidth: true
-                visible: shortcutManager && shortcutManager.status.length > 0
-                text: shortcutManager ? shortcutManager.status : ""
+                visible: root.shortcutManager && root.shortcutManager.status.length > 0
+                text: root.shortcutManager ? root.shortcutManager.status : ""
                 // Announced when it appears ("Shortcut saved", "Shortcut is already used").
                 Accessible.role: Accessible.AlertMessage
                 Accessible.name: text
@@ -150,7 +154,7 @@ Item {
         Controls.Label {
             Layout.fillWidth: true
             Layout.bottomMargin: 4
-            text: "Numi-KDE v" + (documentModel ? documentModel.version : "unknown")
+            text: "Numi-KDE v" + (root.documentModel ? root.documentModel.version : "unknown")
             opacity: 0.6
             font.italic: true
             horizontalAlignment: Text.AlignHCenter

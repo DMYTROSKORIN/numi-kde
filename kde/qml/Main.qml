@@ -1,9 +1,17 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls as Controls
 import QtCore
 
 Controls.ApplicationWindow {
     id: root
+
+    // The C++ objects, passed by main.cpp with setInitialProperties (no context
+    // properties): DocumentModel, ShortcutManager, UpdateChecker.
+    required property var documentModel
+    required property var shortcutManager
+    required property var updateChecker
 
     width: windowSettings.savedWidth
     height: windowSettings.savedHeight
@@ -20,8 +28,8 @@ Controls.ApplicationWindow {
         // We DO NOT change root.flags here. Changing flags causes the window
         // to recreate and jump to the center of the screen.
         // The C++ DocumentModel::setKeepAbove handles the actual window state.
-        if (typeof documentModel !== "undefined") {
-            Qt.callLater(() => documentModel.setKeepAbove(alwaysOnTop))
+        if (root.documentModel) {
+            Qt.callLater(() => root.documentModel.setKeepAbove(root.alwaysOnTop))
         }
     }
 
@@ -34,8 +42,8 @@ Controls.ApplicationWindow {
     property int decimalPlaces: windowSettings.decimalPlaces
     onDecimalPlacesChanged: {
         windowSettings.decimalPlaces = decimalPlaces
-        if (typeof documentModel !== "undefined") {
-            documentModel.decimalPlaces = decimalPlaces
+        if (root.documentModel) {
+            root.documentModel.decimalPlaces = decimalPlaces
         }
     }
 
@@ -79,7 +87,7 @@ Controls.ApplicationWindow {
     }
 
     function restoreSavedPosition() {
-        if (typeof documentModel !== "undefined" && documentModel.isWayland) {
+        if (root.documentModel && root.documentModel.isWayland) {
             return
         }
         if (windowSettings.savedX >= 0) {
@@ -91,7 +99,7 @@ Controls.ApplicationWindow {
     }
 
     function hideWindow() {
-        if (typeof documentModel !== "undefined") documentModel.saveSession()
+        if (root.documentModel) root.documentModel.saveSession()
         restorePositionTimer.stop()
         positionSaveEnabled = false
         root.hide()
@@ -111,8 +119,8 @@ Controls.ApplicationWindow {
     }
 
     Component.onCompleted: {
-        if (typeof documentModel !== "undefined") {
-            documentModel.decimalPlaces = decimalPlaces
+        if (root.documentModel) {
+            root.documentModel.decimalPlaces = decimalPlaces
         }
         restoreSavedPosition()
     }
@@ -124,8 +132,8 @@ Controls.ApplicationWindow {
             positionSaveEnabled = false
             restoreSavedPosition()
             restorePositionTimer.restart()
-            if (typeof documentModel !== "undefined") {
-                Qt.callLater(() => documentModel.setKeepAbove(alwaysOnTop))
+            if (root.documentModel) {
+                Qt.callLater(() => root.documentModel.setKeepAbove(root.alwaysOnTop))
             }
             Qt.callLater(() => documentPage.focusEditor())
         } else {
@@ -139,11 +147,11 @@ Controls.ApplicationWindow {
     onWidthChanged: if (visibility === Window.Windowed) windowSettings.savedWidth = width
     onHeightChanged: if (visibility === Window.Windowed) windowSettings.savedHeight = height
     onXChanged: {
-        if (typeof documentModel !== "undefined" && documentModel.isWayland) return
+        if (root.documentModel && root.documentModel.isWayland) return
         if (positionSaveEnabled && visible) windowSettings.savedX = x
     }
     onYChanged: {
-        if (typeof documentModel !== "undefined" && documentModel.isWayland) return
+        if (root.documentModel && root.documentModel.isWayland) return
         if (positionSaveEnabled && visible) windowSettings.savedY = y
     }
 
@@ -231,9 +239,9 @@ Controls.ApplicationWindow {
                 width: 8
                 height: 8
                 radius: 4
+                readonly property int status: root.documentModel ? root.documentModel.networkStatus : 0
                 color: {
-                    if (typeof documentModel === "undefined") return "transparent"
-                    switch (documentModel.networkStatus) {
+                    switch (status) {
                         case 1: return root.numiYellow  // Fetching
                         case 2: return root.numiGreen   // Success
                         case 3: return root.numiRed     // Error
@@ -243,9 +251,13 @@ Controls.ApplicationWindow {
                 }
                 opacity: color === "transparent" ? 0 : 0.8
                 
-                Controls.ToolTip.visible: statusMouse.containsMouse && documentModel.networkStatus !== 0
+                Accessible.role: Accessible.Indicator
+                Accessible.name: qsTr("Exchange rates")
+                Accessible.description: Controls.ToolTip.text
+                Accessible.ignored: status === 0
+                Controls.ToolTip.visible: statusMouse.containsMouse && status !== 0
                 Controls.ToolTip.text: {
-                    switch (documentModel.networkStatus) {
+                    switch (status) {
                         case 1: return qsTr("Updating rates...")
                         case 2: return qsTr("Rates up to date")
                         case 3: return qsTr("Rate update failed")
@@ -271,7 +283,10 @@ Controls.ApplicationWindow {
                 spacing: 4
 
                 WindowButton {
+                    objectName: "minimizeButton"
                     text: "–"
+                    tip: qsTr("Minimize")
+                    Accessible.description: qsTr("Hide the window")
                     color: root.numiMuted
                     hoverColor: root.controlHover
                     pressedColor: root.controlPressed
@@ -279,7 +294,9 @@ Controls.ApplicationWindow {
                 }
 
                 WindowButton {
+                    objectName: "maximizeButton"
                     text: "□"
+                    tip: root.visibility === Window.Maximized ? qsTr("Restore") : qsTr("Maximize")
                     color: root.numiMuted
                     hoverColor: root.controlHover
                     pressedColor: root.controlPressed
@@ -287,7 +304,10 @@ Controls.ApplicationWindow {
                 }
 
                 WindowButton {
+                    objectName: "closeButton"
                     text: "×"
+                    tip: qsTr("Close")
+                    Accessible.description: qsTr("Hide the window; Numi-KDE keeps running in the tray")
                     color: root.numiMuted
                     hoverColor: "#5c2a2d"
                     pressedColor: "#743236"
@@ -302,7 +322,10 @@ Controls.ApplicationWindow {
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.bottom: parent.bottom
+            documentModel: root.documentModel
+            appWindow: root
             showResultsSeparator: root.showResultsSeparator
+            onSettingsRequested: settingsDrawer.open()
         }
 
         ResizeHandle {
@@ -378,18 +401,26 @@ Controls.ApplicationWindow {
         }
 
         component WindowButton: Controls.Button {
+            id: windowButton
+
             property color color: "#6b6d76"
             property color hoverColor: "#30333b"
             property color pressedColor: "#3a3d45"
+            // Spoken name and tooltip; the glyph itself means nothing to Orca.
+            property string tip
 
             width: 34
             height: 30
             padding: 0
             hoverEnabled: true
+            Accessible.name: tip
+            Controls.ToolTip.visible: hovered
+            Controls.ToolTip.delay: 600
+            Controls.ToolTip.text: tip
 
             contentItem: Text {
-                text: parent.text
-                color: parent.color
+                text: windowButton.text
+                color: windowButton.color
                 horizontalAlignment: Text.AlignHCenter
                 verticalAlignment: Text.AlignVCenter
                 font.pixelSize: 18
@@ -398,11 +429,13 @@ Controls.ApplicationWindow {
 
             background: Rectangle {
                 radius: 5
-                color: parent.down ? parent.pressedColor : parent.hovered ? parent.hoverColor : "transparent"
+                color: windowButton.down ? windowButton.pressedColor : windowButton.hovered ? windowButton.hoverColor : "transparent"
             }
         }
 
         component ResizeHandle: MouseArea {
+            id: resizeHandle
+
             required property int edge
 
             hoverEnabled: true
@@ -410,7 +443,7 @@ Controls.ApplicationWindow {
             z: 10
             onPressed: {
                 root.armPositionSave()
-                root.startSystemResize(edge)
+                root.startSystemResize(resizeHandle.edge)
             }
         }
     }
@@ -418,6 +451,9 @@ Controls.ApplicationWindow {
     SettingsWindow {
         id: settingsDrawer
         appWindow: root
+        documentModel: root.documentModel
+        shortcutManager: root.shortcutManager
+        updateChecker: root.updateChecker
     }
 
     function toggleHistory() {
@@ -425,7 +461,7 @@ Controls.ApplicationWindow {
             historyDrawer.close()
             return
         }
-        if (typeof documentModel !== "undefined") documentModel.saveSession()
+        if (root.documentModel) root.documentModel.saveSession()
         historyDrawer.open()
     }
 
@@ -446,13 +482,14 @@ Controls.ApplicationWindow {
     }
 
     Connections {
-        target: typeof documentModel !== "undefined" ? documentModel : null
+        target: root.documentModel
         function onDocumentOpened(id, previousId) {
-            const h = documentModel.history
+            const model = root.documentModel
+            const h = model.history
             const back = previousId
             openedNotice.show(qsTr("Opened “%1” from %2").arg(h.titleOf(id)).arg(h.dateText(h.modifiedOf(id))),
                               qsTr("Go back"),
-                              () => back !== "" ? documentModel.openDocument(back) : documentModel.newDocument())
+                              () => back !== "" ? model.openDocument(back) : model.newDocument())
         }
     }
 
@@ -478,6 +515,7 @@ Controls.ApplicationWindow {
             id: historyPane
             anchors.fill: parent
             anchors.margins: 10
+            documentModel: root.documentModel
             onDocumentOpened: historyDrawer.close()
         }
     }

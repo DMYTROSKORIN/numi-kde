@@ -1,6 +1,5 @@
 #include <QApplication>
 #include <QQmlApplicationEngine>
-#include <QQmlContext>
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QDesktopServices>
@@ -211,9 +210,13 @@ int main(int argc, char *argv[])
     UpdateChecker updateChecker;
 
     QQmlApplicationEngine engine;
-    engine.rootContext()->setContextProperty(QStringLiteral("documentModel"), &documentModel);
-    engine.rootContext()->setContextProperty(QStringLiteral("shortcutManager"), &shortcutManager);
-    engine.rootContext()->setContextProperty(QStringLiteral("updateChecker"), &updateChecker);
+    // No context properties: Main.qml declares the objects as required properties
+    // and hands them down to the components that use them.
+    engine.setInitialProperties({
+        {QStringLiteral("documentModel"), QVariant::fromValue(static_cast<QObject *>(&documentModel))},
+        {QStringLiteral("shortcutManager"), QVariant::fromValue(static_cast<QObject *>(&shortcutManager))},
+        {QStringLiteral("updateChecker"), QVariant::fromValue(static_cast<QObject *>(&updateChecker))},
+    });
     QObject::connect(&engine, &QQmlApplicationEngine::warnings,
         [](const QList<QQmlError> &warnings) {
             for (const QQmlError &warning : warnings)

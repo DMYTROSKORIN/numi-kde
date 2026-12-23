@@ -68,6 +68,7 @@ for an evaluation reply. The engine is located via `$NUMI_KDE_ENGINE`, next to t
 7. `kde/src/kwinrulemanager.*`, `kde/src/windowmemory.*`, `kde/resources/kwin-script/` — Wayland window behaviour (below).
 8. `kde/src/shortcutmanager.*` — KGlobalAccel registration; `kde/src/updatechecker.*` — self-update.
 9. `kde/qml/` — `Main.qml` (window chrome, settings persistence), `DocumentPage.qml` (editor/results split, total footer, inline help), `EditorPane.qml` (TextEdit + highlight overlay + Tab completion popup), `ResultsPane.qml`, `SettingsWindow.qml`/`SettingsPane.qml`, `HistoryPane.qml` + `HistoryNotice.qml`.
+   No context properties: `main.cpp` passes `documentModel`, `shortcutManager` and `updateChecker` to `Main.qml` with `setInitialProperties`, and each component declares what it uses as a `required property` (`appWindow` for the window palette and sizes instead of `Window.window.*`). Delegates declare their model roles as required properties (`pragma ComponentBehavior: Bound`). `qmllint` must report 0 warnings (ctest `qmllint`).
 
 ## Runtime Flow
 
@@ -204,5 +205,6 @@ Behaviour is covered by tests before it is considered stable; `CLAUDE.md` lists 
 - Keep libqalculate out of the GUI process and on a single thread inside the engine.
 - Keep the repository scoped to the native KDE application.
 - Keep QML small and focused on layout/interaction.
+- Every control has an `Accessible.name`; glyph buttons (`– □ × ⚙ ?`) also get a tooltip.
 - Prefer KDE-native integration points over ad hoc platform hacks.
 - On Wayland, compositor-owned behaviour must go through supported KDE/KWin mechanisms.

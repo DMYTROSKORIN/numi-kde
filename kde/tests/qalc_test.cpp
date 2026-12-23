@@ -38,6 +38,9 @@
 #include <QTimer>
 #include <QJsonDocument>
 #include <QQmlContext>
+#include <QQmlComponent>
+#include <QQmlEngine>
+#include <QAbstractListModel>
 #include <QQuickItem>
 #include <cstdio>
 #include <cstdlib>
@@ -72,6 +75,62 @@ public:
 
 private:
     QString m_lastQuery;
+};
+
+// Enough of DocumentModel for Main.qml to load: one result row and the
+// properties/methods the window touches at start-up.
+class MockMainModel : public QAbstractListModel {
+    Q_OBJECT
+    Q_PROPERTY(QString source MEMBER m_source NOTIFY sourceChanged)
+    Q_PROPERTY(int decimalPlaces MEMBER m_decimalPlaces NOTIFY decimalPlacesChanged)
+    Q_PROPERTY(bool hasTotal READ hasTotal CONSTANT)
+    Q_PROPERTY(double total READ total CONSTANT)
+    Q_PROPERTY(QString totalUnit READ totalUnit CONSTANT)
+    Q_PROPERTY(int networkStatus READ networkStatus CONSTANT)
+    Q_PROPERTY(bool isWayland READ isWayland CONSTANT)
+    Q_PROPERTY(QObject *history READ history CONSTANT)
+    Q_PROPERTY(QString currentDocumentId READ currentDocumentId CONSTANT)
+    Q_PROPERTY(QString version READ version CONSTANT)
+public:
+    using QAbstractListModel::QAbstractListModel;
+    int rowCount(const QModelIndex &parent = {}) const override { return parent.isValid() ? 0 : 1; }
+    QVariant data(const QModelIndex &index, int role) const override {
+        if (!index.isValid()) return {};
+        switch (role) {
+        case Qt::UserRole + 1: return QStringLiteral("2 + 2");
+        case Qt::UserRole + 2: return QStringLiteral("4");
+        case Qt::UserRole + 3: return true;
+        case Qt::UserRole + 4: return QString();
+        case Qt::UserRole + 5: return QStringLiteral("2 + 2");
+        default: return {};
+        }
+    }
+    QHash<int, QByteArray> roleNames() const override {
+        return {{Qt::UserRole + 1, "line"}, {Qt::UserRole + 2, "result"}, {Qt::UserRole + 3, "ok"},
+                {Qt::UserRole + 4, "diagnostic"}, {Qt::UserRole + 5, "highlightedHtml"}};
+    }
+    bool hasTotal() const { return false; }
+    double total() const { return 0; }
+    QString totalUnit() const { return {}; }
+    int networkStatus() const { return 0; }
+    bool isWayland() const { return false; }
+    QObject *history() const { return nullptr; }
+    QString currentDocumentId() const { return {}; }
+    QString version() const { return QStringLiteral("test"); }
+    Q_INVOKABLE void setKeepAbove(bool) {}
+    Q_INVOKABLE void saveSession() {}
+    Q_INVOKABLE void newDocument() {}
+    Q_INVOKABLE void copyResult(int) {}
+    Q_INVOKABLE void copyText(const QString &) {}
+    Q_INVOKABLE QString highlightExample(const QString &t) { return t; }
+    Q_INVOKABLE QStringList getCompletions(const QString &) { return {}; }
+signals:
+    void sourceChanged();
+    void decimalPlacesChanged();
+    void documentOpened(const QString &id, const QString &previousId);
+private:
+    QString m_source;
+    int m_decimalPlaces = 3;
 };
 
 void runHistorySuite();   // tests/history_test.cpp
@@ -1557,7 +1616,7 @@ static void runEditorSuite() {
     MockDocumentModel mock;
 
     QQuickView view;
-    view.rootContext()->setContextProperty("documentModel", &mock);
+    view.setInitialProperties({{QStringLiteral("documentModel"), QVariant::fromValue(static_cast<QObject *>(&mock))}});
     view.setSource(QUrl::fromLocalFile(QStringLiteral(NUMI_KDE_QML_DIR "/EditorPane.qml")));
     view.setResizeMode(QQuickView::SizeRootObjectToView);
     view.resize(600, 400);
@@ -1728,6 +1787,63 @@ static void runEditorSuite() {
         check("Esc key does not crash the editor",
               view.rootObject() != nullptr, "ok", "ok");
     }
+}
+
+// ── Main window: objects passed without context properties, accessible controls ──
+// (audit 2026-12-23 kde-compat #9, #10). Loads the real Main.qml with
+// setInitialProperties, as main.cpp does, and checks that every glyph button
+// (– □ × ⚙ ?), the editor and the result rows carry an Accessible.name.
+static QString accessibleName(QObject *item);
+
+static void runMainWindowSuite() {
+    MockMainModel model;
+    QQmlEngine engine;
+    QQmlComponent component(&engine, QUrl::fromLocalFile(QStringLiteral(NUMI_KDE_QML_DIR "/Main.qml")));
+    const QVariant none = QVariant::fromValue(static_cast<QObject *>(nullptr));
+    std::unique_ptr<QObject> window(component.createWithInitialProperties(
+        {{QStringLiteral("documentModel"), QVariant::fromValue(static_cast<QObject *>(&model))},
+         {QStringLiteral("shortcutManager"), none},
+         {QStringLiteral("updateChecker"), none}}));
+    if (!window) {
+        const QString errors = component.errorString();
+        if (errors.contains(QStringLiteral("kquickcontrols"))) {
+            std::printf("  SKIP  main window: org.kde.kquickcontrols is not installed\n");
+            return;
+        }
+        check("main window: Main.qml loads with initial properties (no context properties)", false, errors, "created");
+        return;
+    }
+    check("main window: Main.qml loads with initial properties (no context properties)", true, "created", "created");
+    QTest::qWait(100);
+
+    QObject *content = window.get();
+    QStringList missing;
+    int named = 0;
+    for (const char *id : {"minimizeButton", "maximizeButton", "closeButton", "settingsButton", "helpButton"}) {
+        QQuickItem *button = content->findChild<QQuickItem *>(QLatin1String(id));
+        const QString name = button ? accessibleName(button) : QString();
+        const QString tip = button ? button->property("text").toString() : QString();
+        if (!button || name.trimmed().isEmpty() || name == tip) missing << QLatin1String(id);
+        else ++named;
+    }
+    check("main window: glyph buttons have a spoken Accessible.name, not the glyph",
+          named == 5 && missing.isEmpty(), "missing: " + missing.join(", "), "missing: ");
+
+    bool editorNamed = false;
+    bool resultNamed = false;
+    // View delegates have only a visual parent, so walk the item tree.
+    QList<QQuickItem *> pending;
+    if (auto *quickWindow = qobject_cast<QQuickWindow *>(window.get())) pending << quickWindow->contentItem();
+    while (!pending.isEmpty()) {
+        QQuickItem *item = pending.takeLast();
+        pending << item->childItems();
+        const QString name = accessibleName(item);
+        if (item->inherits("QQuickTextEdit") && !name.isEmpty()) editorNamed = true;
+        if (name == QStringLiteral("4")) resultNamed = true;
+    }
+    check("main window: the editor and the result rows have accessible names",
+          editorNamed && resultNamed,
+          QStringLiteral("editor=%1 result=%2").arg(editorNamed).arg(resultNamed), "editor=1 result=1");
 }
 
 // ── Autocomplete of units/currencies/functions + error texts ─────────────────
@@ -2044,9 +2160,10 @@ static QString accessibleName(QObject *item)
 
 static void runSettingsAccessibilitySuite() {
     QQuickView view;
-    view.rootContext()->setContextProperty("documentModel", nullptr);
-    view.rootContext()->setContextProperty("shortcutManager", nullptr);
-    view.rootContext()->setContextProperty("updateChecker", nullptr);
+    const QVariant none = QVariant::fromValue(static_cast<QObject *>(nullptr));
+    view.setInitialProperties({{QStringLiteral("documentModel"), none},
+                               {QStringLiteral("shortcutManager"), none},
+                               {QStringLiteral("updateChecker"), none}});
     view.setSource(QUrl::fromLocalFile(QStringLiteral(NUMI_KDE_QML_DIR "/SettingsPane.qml")));
     if (view.status() != QQuickView::Ready || !view.rootObject()) {
         QString errors;
@@ -2771,6 +2888,7 @@ int main(int argc, char *argv[]) {
     } else if (suite == QStringLiteral("editor")) {
         std::printf("=== numi-kde Editor Key Handler Test Suite ===\n\n");
         runEditorSuite();
+        runMainWindowSuite();
     } else if (suite == QStringLiteral("kwinrules")) {
         std::printf("=== numi-kde KWin Rules Test Suite ===\n\n");
         runKWinRulesSuite();

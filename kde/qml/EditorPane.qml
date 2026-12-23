@@ -1,9 +1,15 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls as Controls
-import QtQuick.Layouts
 
 Controls.ScrollView {
     id: root
+
+    // DocumentModel (completions) and the main window (palette, Esc hides it),
+    // passed explicitly; the editor test injects a mock model.
+    required property var documentModel
+    property var appWindow: null
 
     property alias text: editor.text
     property var highlightModel: []
@@ -15,7 +21,7 @@ Controls.ScrollView {
     property color mutedColor: "#6b6d76"
     // The ScrollView's own Flickable: this is what actually scrolls, so the
     // results column syncs against it. `textEdit` is the editable control.
-    readonly property Item flickable: root.contentItem
+    readonly property Flickable flickable: root.contentItem as Flickable
     readonly property alias textEdit: editor
 
     // lineH must match TextArea's actual internal line height, not fontMetrics.lineSpacing,
@@ -50,7 +56,10 @@ Controls.ScrollView {
             model: root.highlightModel
             interactive: false
             boundsBehavior: Flickable.StopAtBounds
+            // Decoration only: the TextEdit below carries the text for screen readers.
+            Accessible.ignored: true
             delegate: Text {
+                required property string highlightedHtml
                 width: highlightLayer.width
                 height: root.lineH
                 text: highlightedHtml
@@ -68,6 +77,10 @@ Controls.ScrollView {
             anchors.fill: parent
             focus: true
             selectByMouse: true
+            Accessible.role: Accessible.EditableText
+            Accessible.name: qsTr("Calculation")
+            Accessible.description: qsTr("One expression per line; results are shown next to each line. Tab completes, Ctrl+N starts a new document.")
+            Accessible.multiLine: true
             wrapMode: TextEdit.NoWrap
             persistentSelection: true
             textFormat: TextEdit.PlainText
@@ -189,7 +202,7 @@ Controls.ScrollView {
                 let lineContext = txt.substring(lineStart, pos)
                 if (lineContext.trim().length === 0) return
 
-                let completions = documentModel.getCompletions(lineContext)
+                let completions = root.documentModel ? root.documentModel.getCompletions(lineContext) : []
                 if (completions.length === 0) return
 
                 let wordStart = editor._getWordStart()
@@ -258,7 +271,7 @@ Controls.ScrollView {
             Keys.onEscapePressed: (event) => {
                 if (!completionPopup.visible) {
                     // No popup to dismiss: Esc puts the calculator away, like KRunner.
-                    let win = Window.window
+                    let win = root.appWindow
                     if (win && win.escHidesWindow && typeof win.hideWindow === "function") {
                         win.hideWindow()
                         event.accepted = true
@@ -310,14 +323,24 @@ Controls.ScrollView {
             model: completionPopup.model
             interactive: false
             clip: true
+            Accessible.role: Accessible.List
+            Accessible.name: qsTr("Completions")
 
             delegate: Rectangle {
+                id: completionItem
+
+                required property string modelData
+                required property int index
+
                 width: completionPopup.width - 8
                 height: 24
                 radius: 3
                 color: index === completionPopup.currentIndex
-                       ? (Window.window ? Window.window.controlHover : "#30333b")
+                       ? (root.appWindow ? root.appWindow.controlHover : "#30333b")
                        : "transparent"
+                Accessible.role: Accessible.ListItem
+                Accessible.name: modelData.split('\t')[0]
+                Accessible.selected: index === completionPopup.currentIndex
 
                 Row {
                     anchors.verticalCenter: parent.verticalCenter
@@ -325,17 +348,17 @@ Controls.ScrollView {
                     spacing: 4
 
                     Text {
-                        text: modelData.split('\t')[0]
-                        color: index === completionPopup.currentIndex
-                               ? (Window.window ? Window.window.numiBlue : "#6fc4e8")
-                               : (Window.window ? Window.window.numiText : "#f0f0f3")
+                        text: completionItem.modelData.split('\t')[0]
+                        color: completionItem.index === completionPopup.currentIndex
+                               ? (root.appWindow ? root.appWindow.numiBlue : "#6fc4e8")
+                               : (root.appWindow ? root.appWindow.numiText : "#f0f0f3")
                         font.family: root.monoFont
                         font.pixelSize: root.monoSize - 2
                     }
 
                     Text {
                         property string desc: {
-                            let parts = modelData.split('\t')
+                            let parts = completionItem.modelData.split('\t')
                             return (parts.length > 1 && parts[1].length > 0) ? "(" + parts[1] + ")" : ""
                         }
                         visible: desc.length > 0
@@ -348,8 +371,8 @@ Controls.ScrollView {
 
                 TapHandler {
                     onTapped: {
-                        completionPopup.currentIndex = index
-                        editor._applyItem(index)
+                        completionPopup.currentIndex = completionItem.index
+                        editor._applyItem(completionItem.index)
                         completionPopup.close()
                         editor.forceActiveFocus()
                     }
