@@ -86,23 +86,37 @@ QML EditorPane.onTextChanged
 
 1. blank / `#` comment → empty result;
 2. superseded (`abortCalculation()` flag) or poisoned (`skipLines`) → skipped;
-3. explicit division by zero → *Division by zero*;
-4. `tryEvaluateCurrencyExpr()` — mixed-currency arithmetic and `X CUR to CUR` with Frankfurter/CoinGecko rates;
-5. temperature conversion with the absolute-zero check;
-6. `tryDateDifference()`, `tryDateArithmetic()`, `tryTimeArithmetic()` — dates as `DD.MM.YYYY` / `DD.MM.YY`, named dates, spans;
-7. percent forms (`20% of 500`, `500 + 10%`);
+3. input normalisation, one notation for every step below: currency symbols → codes (`€100` → `100 EUR`);
+   numbers without group separators and with a decimal point (`normaliseNumberSeparators`: a point is always
+   decimal, a comma between digits too except as a function argument separator or in an unambiguous group —
+   `1,000`, `1.000.000`, `1.000,5`; in decimal-comma locales a call that uses `;` keeps its commas decimal);
+   Numi words (`divided by`, `x`, `sec`, `log` → `log10`, feet/inches); temperature names (`degC`, `celsius`);
+   a final `in`/`as <unit>` → `to <unit>`; `X% of|from|on|off Y` → only that fragment, right to left;
+   clock times and `X as a % of Y` are answered here;
+4. explicit division by zero → *Division by zero*;
+5. `tryEvaluateCurrencyExpr()` — mixed-currency arithmetic and `X CUR to CUR` with Frankfurter/CoinGecko rates;
+   then conversion-with-tail, bracketed conversions, and any other one-currency arithmetic (`price * 2`,
+   `100 EUR * 3 - 50`); the row value is the exact amount, never the rounded text;
+6. `tryDateDifference()`, `tryDateArithmetic()` (chained spans, business days), `tryTimeArithmetic()` — dates as
+   `DD.MM.YYYY` / `DD.MM.YY` (two-digit years: a 20-year window ahead), named dates; any other line starting with a
+   date is an error;
+7. temperature conversion with the absolute-zero check (sums and differences of one scale, chained targets);
 8. assignments `Name = expr` / `Name := expr` (multi-word names normalised to underscores internally);
-9. everything else → `libqalculate::calculate()` with a 3 s timeout.
+9. everything else → `libqalculate::calculate()` with a 3 s timeout, after two guards: a word libqalculate would
+   split into units and constants (`multiplied`, `hello`) is *Unknown word*, and a result it could not simplify
+   (`5 / 0`, `mod(5; 0)`, a plain number plus a quantity, incompatible units) is an error. Mixed units are off
+   (`MIXED_UNITS_CONVERSION_NONE`): `90 min to h` is `1.5 h`.
 
 Preprocessing also covers case-insensitive fiat symbols, incomplete-input suppression (`500/`, `600 USD to`)
 and junk-text lines (no digits → no result, no error).
 
 ### Number formatting (`smartFormat`)
 
-- rounding is half-away-from-zero at the configured precision (`2.5 → 3`, `-1.005 → -1.01`), with a tiny nudge
-  so binary halves just below `.5` still round up;
-- magnitudes ≥ 1e15 and non-zero values that would vanish into `0` at the chosen precision use scientific
-  notation (`1.204e24`, `3.333e-11`); at 0 decimals small values do round to `0`;
+- rounding is half-away-from-zero at the configured precision (`2.5 → 3`, `-1.005 → -1.01`); libqalculate results
+  are rounded from the exact `Number`, other values as doubles with a nudge of a few units in the last place so
+  binary halves just below `.5` still round up (and `1.4999999995` does not);
+- magnitudes ≥ 1e15 and non-zero values that round to `0` at the chosen precision use scientific
+  notation (`1.204e24`, `3.333e-11`; `0.0005` at 3 decimals is `0.001`); at 0 decimals small values do round to `0`;
 - results with an imaginary part are printed by libqalculate (`sqrt(-1)` → `i`);
 - digit grouping follows the default `QLocale`; libqalculate's own printing follows the C locale
   (`LC_ALL`), which is why tests pin both to `en_US`.
@@ -125,7 +139,11 @@ synthesised because libqalculate stores prefixes apart from units.
 `LineResult::hasNumericValue` and `LineResult::totalKey` are the boundary between display formatting and
 totals: `DocumentModel` sums every numeric row from the first one on. Plain numbers (key `number`) join a
 single currency or unit group; rows of two different currencies or units hide the footer. The engine keys a
-row by the unit it was printed in (`USD 296.46 +2%` → `USD 302.39` → key `USD`), not only by a conversion target.
+row by the unit it was printed in (`USD 296.46 +2%` → `USD 302.39` → key `USD`), not only by a conversion target;
+currency keys are codes, unit keys keep their case (`m`, `km`). After the last line the engine converts rows of
+compatible units to the unit of the first one (`5 km` + `300 m` → key `km`, values 5 and 0.3) and clears the key of
+an assignment whose variable a later line uses, so it is not counted twice. `DocumentModel::totalUnit` names the
+group for the footer label (`Total: EUR 136`, `Total: 5.3 km`).
 
 ## KDE Integration
 

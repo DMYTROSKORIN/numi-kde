@@ -27,7 +27,7 @@ jobs:
             kf6-kwindowsystem-devel kf6-kglobalaccel-devel \
             kf6-kconfig-devel kf6-kdbusaddons-devel kf6-knotifications-devel \
             libqalculate-devel \
-            rpm-build cpio binutils dbus-daemon glibc-langpack-en
+            rpm-build cpio binutils dbus-daemon glibc-langpack-en glibc-langpack-de glibc-langpack-es glibc-langpack-ru
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
