@@ -16,8 +16,10 @@
 #include <QSet>
 #include <QThread>
 #include <QThreadPool>
+#include <QTimer>
 #include <QtConcurrent>
 
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <iostream>
@@ -71,6 +73,9 @@ public:
                   {QStringLiteral("value"), static_cast<int>(m_bridge.networkStatus())}});
         });
         connect(&m_watcher, &QFutureWatcher<QList<LineResult>>::finished, this, &EngineServer::onEvaluationFinished);
+        m_progressTimer.setSingleShot(true);
+        m_progressTimer.setInterval(kProgressIntervalMs);
+        connect(&m_progressTimer, &QTimer::timeout, this, &EngineServer::flushProgress);
         send({{QStringLiteral("ev"), QStringLiteral("ready")},
               {QStringLiteral("version"), QStringLiteral(NUMI_KDE_VERSION)},
               {QStringLiteral("networkStatus"), static_cast<int>(m_bridge.networkStatus())}});
@@ -164,20 +169,33 @@ private:
     void startJob(const Job &job)
     {
         m_running = job;
-        const qint64 id = job.id;
-        auto progress = [this, id](int index) {
-            // Called on the worker thread after every line; report from the main thread.
-            QMetaObject::invokeMethod(this, [this, id, index]() {
-                send({{QStringLiteral("ev"), QStringLiteral("progress")},
-                      {QStringLiteral("id"), id},
-                      {QStringLiteral("index"), index}});
-            }, Qt::QueuedConnection);
+        m_lastFinishedLine.store(-1);
+        auto progress = [this](int index) {
+            // Called on the worker thread after every line. One message per line
+            // cost a wakeup and a JSON round in both processes for every line of
+            // every keypress; the GUI watchdog (6 s) only needs a sign of life and
+            // the last finished line, so they are sent at most every
+            // kProgressIntervalMs (flushProgress, main thread).
+            m_lastFinishedLine.store(index);
+            if (!m_progressArmed.exchange(true))
+                QMetaObject::invokeMethod(&m_progressTimer, qOverload<>(&QTimer::start), Qt::QueuedConnection);
         };
         const QString source = job.source;
         const QSet<int> skip = job.skip;
         m_watcher.setFuture(QtConcurrent::run(&m_calcPool, [this, source, skip, progress]() {
             return m_bridge.evaluateDocument(source, progress, skip);
         }));
+    }
+
+    void flushProgress()
+    {
+        m_progressArmed.store(false);
+        const int index = m_lastFinishedLine.load();
+        if (!m_running || index < 0)
+            return;
+        send({{QStringLiteral("ev"), QStringLiteral("progress")},
+              {QStringLiteral("id"), m_running->id},
+              {QStringLiteral("index"), index}});
     }
 
     // Runs `work` on the single calculator thread (after whatever is queued)
@@ -220,6 +238,10 @@ private:
     QFutureWatcher<QList<LineResult>> m_watcher;
     std::optional<Job> m_running;
     std::optional<Job> m_pending;
+    static constexpr int kProgressIntervalMs = 250;
+    QTimer m_progressTimer;
+    std::atomic<int> m_lastFinishedLine{-1};
+    std::atomic<bool> m_progressArmed{false};
 };
 
 } // namespace

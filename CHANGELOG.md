@@ -26,6 +26,12 @@
 - **Dates.** `31.12.99` is 1999 (two-digit years within 20 years ahead are this century); spans chain (`31.01.2024 + 1 month + 1 day`); business days (`01.01.2024 + 10 business days` → `15.01.2024`); other date arithmetic is an error instead of nonsense.
 - **Smaller things.** `log(100)` is the decimal logarithm (`2`; `ln` is natural); `€100`, `$100 + $50`, `100 € to $`; `6 divided by 2`, `2 x 3`; `10 sec` (was secant); `5'10" to cm`; `2^53 to hex` and `2.5 to hex` (`0x2.8`); clock times `12:30`, `9:15 + 45 min`, `17:00 - 8:30`; complex roots without `interval(…)`.
 
+### Performance
+
+- **Idle window no longer burns CPU.** The cursor blinked through an endless animation that kept Qt Quick rendering about 40 frames per second while the window was open (1.8 % CPU, 123 wakeups/s idle). It now blinks like the Breeze cursor, at the system rate, and stops when the editor loses focus.
+- **Typing updates only the rows that changed.** Every keypress rebuilt the whole result and highlight columns; now changed lines are updated and new or deleted lines inserted or removed.
+- **Faster recalculation.** libqalculate is called on the engine thread directly instead of through its polling worker thread (results appear several times sooner); a line whose result cannot have changed is not calculated again, so one slow line no longer keeps a CPU core busy while you type elsewhere; progress messages from the engine are sent at most four times a second; the delay before recalculating follows how long the last calculation took.
+
 ## 0.1.91 - 2026-12-03
 
 ### Fix

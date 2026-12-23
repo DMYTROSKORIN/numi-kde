@@ -74,20 +74,36 @@ Controls.ScrollView {
             color: "transparent"
             selectedTextColor: "transparent"
             selectionColor: "#6643505b"
+            // Blinks like the Breeze cursor: a two-state timer at the platform rate
+            // (QStyleHints::cursorFlashTime, 0 = no blinking). A running Animation
+            // would keep the scene graph rendering 40-60 frames/s while the window
+            // is open; this costs two frames per second, and nothing at all while
+            // the editor is unfocused, the window inactive or hidden, or text is
+            // selected (TextEdit clears cursorVisible on focus out).
             cursorDelegate: Rectangle {
+                id: caret
+
                 width: 2
                 height: editor.cursorRectangle.height
                 color: root.accentYellow
                 visible: editor.cursorVisible
 
-                SequentialAnimation on opacity {
-                    running: editor.activeFocus
-                    loops: Animation.Infinite
-                    onStopped: parent.opacity = 1.0
-                    PauseAnimation  { duration: 500 }
-                    NumberAnimation { to: 0; duration: 150 }
-                    PauseAnimation  { duration: 350 }
-                    NumberAnimation { to: 1; duration: 150 }
+                Timer {
+                    id: blinkTimer
+
+                    interval: Application.styleHints.cursorFlashTime / 2
+                    running: caret.visible && interval > 0 && editor.selectionStart === editor.selectionEnd
+                    repeat: true
+                    onTriggered: caret.opacity = caret.opacity === 1 ? 0 : 1
+                    onRunningChanged: if (!running) caret.opacity = 1
+                }
+
+                Connections {
+                    target: editor
+                    function onCursorPositionChanged() {
+                        caret.opacity = 1
+                        if (blinkTimer.running) blinkTimer.restart()
+                    }
                 }
             }
             font.family: root.monoFont

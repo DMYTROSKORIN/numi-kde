@@ -99,6 +99,8 @@ private:
     mutable QMutex m_calcMutex;
     // Set by abortCalculation(); evaluateDocument() skips the remaining lines.
     std::atomic<bool> m_abortRequested{false};
+    // Results of the previous evaluateDocument() run by line key (see there). Calculator thread only.
+    QHash<size_t, LineResult> m_lineCache;
     // Autocomplete snapshot: written at the end of evaluateDocument() (worker thread),
     // read by getCompletions() (GUI thread). Guarded by its own mutex so the GUI never
     // waits on a long calculation.
