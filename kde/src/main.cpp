@@ -14,6 +14,7 @@
 #include <QEventLoop>
 #include <QPalette>
 #include <QTimer>
+#include <QSessionManager>
 #include <cstdio>
 
 #include <KDBusService>
@@ -23,6 +24,7 @@
 #include "documentmodel.h"
 #include "engineclient.h"
 #include "shortcutmanager.h"
+#include "unixsignalwatcher.h"
 #include "updatechecker.h"
 #include "windowmemory.h"
 
@@ -402,9 +404,15 @@ int main(int argc, char *argv[])
     if (updateChecker.shouldAutoCheck())
         updateChecker.checkAsync();
 
-    // Save session before quit
+    // Save the open document before quit, also when the session ends or the
+    // process is stopped by a signal (SIGTERM/SIGINT/SIGHUP → quit()).
     QObject::connect(&app, &QCoreApplication::aboutToQuit,
         [&documentModel]() { documentModel.saveSession(); });
+    QObject::connect(&app, &QGuiApplication::commitDataRequest,
+        [&documentModel](QSessionManager &) { documentModel.saveSession(); });
+    UnixSignalWatcher signalWatcher;
+    QObject::connect(&signalWatcher, &UnixSignalWatcher::terminationRequested,
+        &app, &QCoreApplication::quit);
 
     return app.exec();
 }

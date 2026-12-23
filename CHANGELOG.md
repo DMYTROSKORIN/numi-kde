@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Fix
+
+- **History never loses a document.** Clicking an entry used to replace the text in the editor without saving it (also after opening the drawer by a swipe from the left edge), and a crash or `kill` lost everything typed since the window was last hidden. The open document is now saved 1.5 s after the last edit, on hide, on quit, at logout and on `SIGTERM`/`SIGINT`/`SIGHUP`; opening an old document saves the current one first and shows *Go back*. The drawer no longer opens by an edge swipe.
+- **One document, one entry.** Editing a document updates its entry and moves it to the top instead of adding a near-identical copy each time the window is hidden; reopening a document and hiding the window no longer duplicates it.
+
+### Changed
+
+- **History drawer.** Each entry shows the document's first line (or its `#` heading), the number of lines, the total and a local date ("14:05", "Yesterday, 18:40", "20 Dec 2025"), grouped into Pinned / Today / Yesterday / Earlier with a marker on the open document. Search over the whole text, pin documents (kept when clearing and never pushed out), delete one (`Delete`), and *Delete unpinned…* with a confirmation and *Undo*. `Ctrl+H` opens it; it works from the keyboard (type to search, `↑`/`↓`, `Enter`, `Delete`, `Esc`). The button has a proper icon and tooltip.
+- **Storage.** Documents moved from `~/.config/numi-kde/numi-kde.conf` to `~/.local/share/numi-kde/history.json` (migrated once on first start); up to 100 unpinned documents are kept.
+
 ## 0.1.91 - 2026-12-03
 
 ### Fix

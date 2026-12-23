@@ -59,6 +59,9 @@ Controls.ApplicationWindow {
     readonly property color numiRed: "#ff5f57"
     readonly property color controlHover: "#30333b"
     readonly property color controlPressed: "#3a3d45"
+    readonly property color numiPanel: "#2d303a"
+    readonly property color numiBorder: "#3a3d47"
+    readonly property color numiNotice: "#2f3a48"
 
     Settings {
         id: windowSettings
@@ -183,7 +186,7 @@ Controls.ApplicationWindow {
                 }
             }
 
-            Controls.Button {
+            Controls.ToolButton {
                 id: historyButton
 
                 anchors.left: parent.left
@@ -192,24 +195,19 @@ Controls.ApplicationWindow {
                 width: 30
                 height: 30
                 padding: 0
-                text: "↺"
-                font.pixelSize: 20
+                icon.name: "view-history"
+                icon.color: root.numiMuted
+                icon.width: 18
+                icon.height: 18
+                text: qsTr("History")
+                display: Controls.AbstractButton.IconOnly
                 hoverEnabled: true
+                Accessible.name: qsTr("History")
+                Controls.ToolTip.visible: hovered
+                Controls.ToolTip.delay: 600
+                Controls.ToolTip.text: qsTr("History (Ctrl+H)")
 
-                onClicked: {
-                    if (typeof documentModel !== "undefined") {
-                        documentModel.saveSession()
-                    }
-                    historyDrawer.open()
-                }
-
-                contentItem: Text {
-                    text: historyButton.text
-                    color: root.numiMuted
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
-                    font: historyButton.font
-                }
+                onClicked: root.toggleHistory()
 
                 background: Rectangle {
                     radius: 5
@@ -422,22 +420,65 @@ Controls.ApplicationWindow {
         appWindow: root
     }
 
+    function toggleHistory() {
+        if (historyDrawer.opened) {
+            historyDrawer.close()
+            return
+        }
+        if (typeof documentModel !== "undefined") documentModel.saveSession()
+        historyDrawer.open()
+    }
+
+    Shortcut {
+        sequence: "Ctrl+H"
+        context: Qt.WindowShortcut
+        onActivated: root.toggleHistory()
+    }
+
+    // "Opened document from … · Go back": switching documents is undoable.
+    HistoryNotice {
+        id: openedNotice
+        z: 50
+        anchors.top: parent.top
+        anchors.topMargin: 48
+        anchors.horizontalCenter: parent.horizontalCenter
+        width: Math.min(parent.width - 32, 420)
+    }
+
+    Connections {
+        target: typeof documentModel !== "undefined" ? documentModel : null
+        function onDocumentOpened(id, previousId) {
+            const h = documentModel.history
+            const back = previousId
+            openedNotice.show(qsTr("Opened “%1” from %2").arg(h.titleOf(id)).arg(h.dateText(h.modifiedOf(id))),
+                              qsTr("Go back"),
+                              () => back !== "" ? documentModel.openDocument(back) : documentModel.newDocument())
+        }
+    }
+
     Controls.Drawer {
         id: historyDrawer
-        width: 260
+        width: Math.min(300, root.width - 40)
         height: root.height
         edge: Qt.LeftEdge
         z: 100
+        modal: true
+        // No edge swipe: the drawer opens only by the button or Ctrl+H.
+        interactive: false
         background: Rectangle {
-            color: "#2d303a"
-            border.color: "#3a3d47"
+            color: root.numiPanel
+            border.color: root.numiBorder
             border.width: 1
         }
 
+        onOpened: historyPane.activate()
+        onClosed: documentPage.focusEditor()
+
         HistoryPane {
+            id: historyPane
             anchors.fill: parent
             anchors.margins: 10
-            onSessionSelected: historyDrawer.close()
+            onDocumentOpened: historyDrawer.close()
         }
     }
 

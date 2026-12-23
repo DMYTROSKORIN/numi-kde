@@ -150,7 +150,7 @@ sudo dnf install -y kde/build-release/numi-kde-*.rpm
 | **Autocomplete** | Tab offers your variables, keywords, units, currencies and functions with descriptions |
 | **Explained errors** | Hover a red *Error* to see why: division by zero, below absolute zero, vectors, timeouts, libqalculate's own message |
 | **Inline help** | Type `/help` or press `?` — rendered inside the editor with full syntax highlighting |
-| **History** | Drawer with the last 25 documents, restore with one tap |
+| **History** | Every document is saved on its own while you type (and on hide, quit or `SIGTERM`); one entry per document with its first line, line count, total and date; search, pin, delete one, clear with undo; opening an old document saves the current one first and can be undone. Stored in `~/.local/share/numi-kde/history.json` |
 | **KDE integration** | Tray icon (light and dark schemes) · global shortcut · single instance · launch at login · keep above · remembers its position on Wayland and X11 · KDE notifications |
 | **Robust engine** | Calculations run in a separate process that is restarted automatically if a formula crashes or stalls it — the app never freezes |
 
@@ -162,7 +162,8 @@ sudo dnf install -y kde/build-release/numi-kde-*.rpm
 |---|---|
 | `Ctrl+Alt+1` | Toggle the window globally (configurable in Settings with the standard KDE shortcut recorder) |
 | `Esc` | Hide the window (can be turned off in Settings) |
-| `Ctrl+N` | Clear the current document |
+| `Ctrl+N` | New document (the current one stays in History) |
+| `Ctrl+H` | History: type to search, `↑`/`↓`, `Enter` opens, `Delete` removes, `Esc` closes |
 | `Tab` | Autocomplete variables, keywords, units, currencies and functions; `Tab`/`↑`/`↓` cycle, `Esc` reverts |
 | Click a result | Copy it to the clipboard |
 

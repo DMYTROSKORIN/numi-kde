@@ -16,7 +16,7 @@ It describes architecture, conventions, and workflow. Read it fully before makin
   dbus-run-session -- ctest --test-dir kde/build --output-on-failure --timeout 300
   ```
   Suites: `qalc`, `documentmodel`, `editor`, `kwinrules` (+ window memory), `kwinscript` (+ D-Bus contract),
-  `golden`, `stress`, `engine`, and the shell test `kde/tests/shell/test-install-helper.sh`.
+  `golden`, `stress`, `engine`, `history`, and the shell test `kde/tests/shell/test-install-helper.sh`.
   Golden documents live in `kde/tests/fixtures/golden/*.numi`; after an intended output change run
   `./kde/build/numi-kde-tests golden --record` and review the `.expected` diff before committing.
   Exchange rates in tests come from `kde/tests/fixtures/rates.json` (`NUMI_KDE_OFFLINE_RATES=1`), never from the network.
@@ -109,7 +109,9 @@ DocumentModel → EngineClient ── JSON lines ──▶ EngineServer → one-
 | `engineprotocol.cpp/h`, `lineresult.h` | LineResult ⇄ JSON, framing; the shared result struct |
 | `qalcbridge.cpp/h` | libqalculate wrapper: currency/date/percent/temperature preprocessing, `smartFormat`, error texts, completion index; `evaluateDocument(source, progress, skipLines)` |
 | `syntaxhighlighter.cpp/h` | Token-based HTML highlighter (engine only) |
-| `documentmodel.cpp/h` | QAbstractListModel for QML — document state, totals, history, clipboard, autostart, KWin rules, legacy migration |
+| `documentmodel.cpp/h` | QAbstractListModel for QML — document state, totals, open-document autosave, clipboard, autostart, KWin rules, legacy migration |
+| `historymodel.cpp/h` | Saved documents (History): JSON store under XDG data, search, pin, undoable delete/clear, migration of the old settings key |
+| `unixsignalwatcher.cpp/h` | SIGTERM/SIGINT/SIGHUP → `QCoreApplication::quit()` so the open document is saved |
 | `shortcutmanager.cpp/h` | KGlobalAccel global hotkey (default `Ctrl+Alt+1`), `applyKeySequence()` for `KeySequenceItem` |
 | `updatechecker.cpp/h` | GitHub API polling (hourly timer, 24 h gate); runs the polkit helper with a version number |
 | `kwinrulemanager.cpp/h` | KConfig-based KWin rules in `kwinrulesrc` (KWin 6 format, UUID groups, `rules=`/`Order=`) |
@@ -124,7 +126,7 @@ DocumentModel → EngineClient ── JSON lines ──▶ EngineServer → one-
 | `EditorPane.qml` | `TextEdit` + highlight overlay ListView, Tab completion popup, Esc handling; exposes `flickable` (real ScrollView Flickable) and `textEdit` |
 | `ResultsPane.qml` | Result column synced to the editor Flickable; click copies; tooltip with the error explanation |
 | `SettingsWindow.qml` / `SettingsPane.qml` | Native settings window: always on top, autostart, separator, Esc hides, auto-install updates, font/result width/decimals, default currency, `KeySequenceItem` hotkey, version link |
-| `HistoryPane.qml` | Session history drawer |
+| `HistoryPane.qml` / `HistoryNotice.qml` | History drawer (search, sections, pin/delete, keyboard, empty state, confirm + undo) and the inline "Undo"/"Go back" message |
 
 ### Calculation Flow
 
@@ -167,11 +169,19 @@ Rates become USD-based `AliasUnit` objects inside libqalculate (existing units a
 Mixed expressions (`500 EUR - 100 USD`, `1 BTC + 1 ETH`) handled by `tryEvaluateCurrencyExpr()`.
 Default currency setting controls output when mixing without explicit target.
 
-### Session History
+### Document History
 
-`DocumentModel::saveSession()` is called on window hide, `Ctrl+N`, history button click, `aboutToQuit`.
-Deduplication: empty source, `/help`, exact repeat of last entry are skipped. Max 25 entries in
-`QSettings("numi-kde", "numi-kde")`.
+`HistoryModel` (`historymodel.*`) stores documents, not snapshots: `{id, text, summary, created, modified, pinned}`
+in `$XDG_DATA_HOME/numi-kde/history.json` (QSaveFile; the old `[General] history=` key in `numi-kde.conf` is
+migrated once). `DocumentModel` tracks the open document's id:
+- autosave 1.5 s after the last edit, plus `saveSession()` on hide, `aboutToQuit`, `commitDataRequest`, and
+  SIGTERM/SIGINT/SIGHUP (`UnixSignalWatcher` → `quit()`);
+- an edit updates the entry in place and moves it to the top; unchanged text never moves or duplicates it;
+  a "new" document whose text already exists adopts that entry; emptying the editor ends the document;
+- `openDocument(id)` saves the open document first and emits `documentOpened(id, previousId)` (Go back);
+  `newDocument()` (`Ctrl+N`) saves and starts an empty, unsaved document;
+- limit 100 unpinned (pinned and the open document are never evicted or cleared); delete/clear are undoable
+  (`HistoryModel::undoRemoval`). Restoring the last document at start-up is deferred by the owner.
 
 ### KDE Integration
 
@@ -274,6 +284,7 @@ Runs **after** the PR is merged into `main`.
 | `kwinrules` | KConfig rule writing in KWin 6 format, legacy cleanup; `WindowMemory` storage | `tests/qalc_test.cpp` |
 | `kwinscript` | KWin script in QJSEngine with mocked `workspace`/`callDBus`; D-Bus service/path/interface contract incl. live round trip (needs a session bus) | `tests/qalc_test.cpp` |
 | `stress` | in-process QalcBridge: cancel skips remaining lines; snapshot completions + cancel hammered while evaluating; run under TSAN in CI. Leaks its engine and exits via `_Exit` on purpose | `tests/qalc_test.cpp` |
+| `history` | HistoryModel store (in place, dedupe, pin, undo, limit, search, migration, two writers), DocumentModel autosave / open-saves-first / Go back, SIGTERM watcher, HistoryPane.qml keyboard | `tests/history_test.cpp` |
 | `engine` | real `numi-kde-engine`: round trip, sync helpers, stall → watchdog → poison → restart → skip → poison lifted on edit, forced crash, rapid supersedes | `tests/qalc_test.cpp` |
 | shell | polkit helper with stubbed curl/rpm/rpmkeys/dnf: paths, bad versions, downgrades, missing assets, checksum mismatch, foreign package, unsigned, foreign key never reach dnf | `tests/shell/test-install-helper.sh` |
 | packaging | RPM must contain every runtime file (both binaries, key, KWin script, icons…) and dependency | `scripts/check-rpm-contents.sh` |

@@ -64,10 +64,10 @@ for an evaluation reply. The engine is located via `$NUMI_KDE_ENGINE`, next to t
 3. `kde/src/engineclient.*` — GUI-side process owner (see above).
 4. `kde/src/qalcbridge.*` — libqalculate bridge and compatibility preprocessing (engine process only).
 5. `kde/src/syntaxhighlighter.*` — token-based HTML highlighter for the editor overlay (engine process only).
-6. `kde/src/documentmodel.*` — QML model: document state, results, totals, history, clipboard, autostart, KWin rules.
+6. `kde/src/documentmodel.*` — QML model: document state, results, totals, open-document autosave, clipboard, autostart, KWin rules; `kde/src/historymodel.*` — saved documents (History) in `$XDG_DATA_HOME/numi-kde/history.json`; `kde/src/unixsignalwatcher.*` — SIGTERM/SIGINT/SIGHUP → quit, so the open document is saved.
 7. `kde/src/kwinrulemanager.*`, `kde/src/windowmemory.*`, `kde/resources/kwin-script/` — Wayland window behaviour (below).
 8. `kde/src/shortcutmanager.*` — KGlobalAccel registration; `kde/src/updatechecker.*` — self-update.
-9. `kde/qml/` — `Main.qml` (window chrome, settings persistence), `DocumentPage.qml` (editor/results split, total footer, inline help), `EditorPane.qml` (TextEdit + highlight overlay + Tab completion popup), `ResultsPane.qml`, `SettingsWindow.qml`/`SettingsPane.qml`, `HistoryPane.qml`.
+9. `kde/qml/` — `Main.qml` (window chrome, settings persistence), `DocumentPage.qml` (editor/results split, total footer, inline help), `EditorPane.qml` (TextEdit + highlight overlay + Tab completion popup), `ResultsPane.qml`, `SettingsWindow.qml`/`SettingsPane.qml`, `HistoryPane.qml` + `HistoryNotice.qml`.
 
 ## Runtime Flow
 
