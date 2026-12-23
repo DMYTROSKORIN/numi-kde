@@ -136,6 +136,11 @@ row by the unit it was printed in (`USD 296.46 +2%` → `USD 302.39` → key `US
   (unless started with `--hidden`).
 - **Global shortcut**: `KGlobalAccel`, default `Ctrl+Alt+1`, recorded with the standard `KeySequenceItem`;
   the window is activated through `KWindowSystem::activateWindow` so xdg-activation tokens are honoured.
+  `kglobalshortcutsrc` is the source of truth: at start-up the default is registered with autoloading, so a
+  shortcut changed in System Settings → Shortcuts survives restarts and is picked up live
+  (`globalShortcutChanged`). Only a change in our settings window assigns a shortcut (`NoAutoloading`);
+  `KeySequenceItem` has already asked about and stolen conflicting global shortcuts by then. The old
+  `globalShortcut` QSettings value only seeds a kglobalaccel that has no entry yet.
 - **Keep above / skip taskbar**: X11 via `KX11Extras`; Wayland via two managed KWin rules (main and settings
   window, exact `app_id` + title match) written through KConfig by `KWinRuleManager` in the KWin 6 format
   (`[General] rules=`/`Order=`, UUID groups), touching only our own keys, followed by `org.kde.KWin reconfigure`.

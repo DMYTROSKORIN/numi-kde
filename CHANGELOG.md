@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Fix
+
+- **The package survives Qt updates.** The RPM no longer requires `libQt6Qml.so.6(Qt_6.11_PRIVATE_API)`: QML is shipped as byte code instead of generated C++, so a Qt 6.12 update in Fedora neither blocks dnf nor makes Numi-KDE uninstallable. Every release is install-tested on Fedora 44 and 45 before it is published.
+- **Your global shortcut is kept.** A shortcut changed in System Settings → Shortcuts was reset to Numi-KDE's own copy at every start. System Settings is now the source of truth, changes there are picked up while the app runs, and picking a shortcut that another app uses no longer asks twice.
+- **Hardened binaries and a cleaner RPM.** Built like Fedora's own packages: PIE, full RELRO, CET and FORTIFY, stripped; `1.fc44`-style release, `LICENSE` as `%license`, no longer owns system directories such as `/usr/share/icons/hicolor` or `/usr/share/kwin/scripts`, not relocatable, real file dates.
+- **Building with semgrep installed works.** semgrep is no longer part of the default build; a crashing semgrep (`semgrep-core exited with -11`) only prints a warning in the commit hook, rule findings still block.
+- **`uninstall.sh --purge`** also removes the two KWin rules, the global shortcut entry and the rates cache. KWin rules are no longer written outside Wayland.
+- Settings window: every control has a name for screen readers; the update restart no longer depends on timing; deprecated `KConfig::sync()` replaced; AppStream metadata lists keyboard and pointer support and pins the screenshot to a tag.
+
 ## 0.1.91 - 2026-12-03
 
 ### Fix

@@ -47,8 +47,9 @@ cmake --build kde/build -j$(nproc)
 dbus-run-session -- ctest --test-dir kde/build --output-on-failure --timeout 300
 ```
 
-Targets: `qalc-math`, `documentmodel`, `editor-keyhandlers`, `kwinrules`, `kwinscript-dbus`, `golden`,
-`engine-stress`, `engine-process`, `install-helper`. Golden documents: `./kde/build/numi-kde-tests golden --record`
+Targets: `qalc-math`, `documentmodel`, `editor-keyhandlers`, `kwinrules`, `kwinscript-dbus`, `kde-integration`
+(global shortcut policy, settings accessibility), `golden`, `engine-stress`, `engine-process`, `install-helper`,
+`semgrep-wrapper`, `uninstall-purge`. Golden documents: `./kde/build/numi-kde-tests golden --record`
 regenerates `kde/tests/fixtures/golden/*.expected` after an intended output change — review the diff.
 Exchange rates in tests come from `kde/tests/fixtures/rates.json`, never from the network.
 
@@ -67,6 +68,12 @@ The pre-commit hook runs `scripts/check-semgrep.sh` on staged source files with 
 `.semgrep.yml` (`system()`, `popen()`, `strcpy()`, `sprintf()` are forbidden). Neither the hook nor the
 build use the online registry (`--config auto`): builds must not depend on network access.
 
+Only rule findings block a commit. A semgrep that cannot run (not installed, `semgrep-core exited with -11`,
+timeout) prints a warning and is skipped; `SEMGREP_STRICT=1` turns that into a failure. The script lifts the stack
+limit (`ulimit -s unlimited`), which is what semgrep-core needs on this code base. Semgrep is not part of the
+default CMake build: `cmake --build kde/build --target semgrep-check` runs it on demand, `-DNUMI_KDE_SEMGREP=ON`
+makes it a dependency of `numi-kde` again. CI runs it on every PR.
+
 ## Packaging
 
 The project ships **RPM only** (Fedora). DEB packages are not built or distributed.
@@ -76,7 +83,18 @@ The project ships **RPM only** (Fedora). DEB packages are not built or distribut
 - For other distributions, users build from source (see README).
 - `scripts/check-rpm-contents.sh` lists every file and dependency the RPM must carry (both binaries, desktop file,
   AppStream metadata, notifyrc, polkit policy, KWin script, public key, all icon sizes); it runs on every PR and
-  in the release job.
+  in the release job. It also enforces the Fedora packaging rules the CPack spec has to follow:
+  - no `Qt_6.x_PRIVATE_API` requirement — QML is compiled to byte code only (`QT_QMLCACHEGEN_ARGUMENTS
+    --only-bytecode`); the qmlcachegen C++ (AOT) path links private Qt symbols and would make every Qt minor
+    update in Fedora uninstall or block the package;
+  - `Release: 1%{?dist}`, not relocatable, `LICENSE` as `%license`, no ownership of system directories
+    (`/usr/libexec`, `/usr/share/icons/hicolor/*/apps`, `/usr/share/kwin/scripts`, `/etc/pki/rpm-gpg`… —
+    `CPACK_RPM_EXCLUDE_FROM_AUTO_FILELIST_ADDITION`), real file mtimes (CPack's built-in changelog is dated 2010);
+  - hardened, stripped binaries: PIE, full RELRO (`BIND_NOW`), CET (`IBT, SHSTK`), FORTIFY (`__*_chk`) —
+    `NUMI_KDE_HARDENING` (default ON) adds the flags Fedora's `%optflags`/`%build_ldflags` would.
+- The release RPM is built once on Fedora 44 (the oldest supported release); the `install-test` job installs the
+  signed package with dnf and runs `numi-kde --probe` on Fedora 44 and 45 before anything is published. CI builds,
+  tests and packages on both.
 
 > Do not add `CPACK_GENERATOR "DEB"` back. There is no CI job to build or test DEB,
 > and `install.sh` would fail on Ubuntu/Debian with a 404 when trying to download a
