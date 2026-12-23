@@ -51,6 +51,11 @@
     <color type="primary" scheme_preference="dark">#22242a</color>
   </branding>
   <releases>
+    <release version="0.1.92" date="2026-12-23">
+      <description>
+        <p>Text labels as in Numi ("rent 500", "Rent: 500"), a reworked History of documents that are saved as you type, numbers in German, Spanish and Russian locales, "X% of Y" inside a line, exact Totals, and many calculation, packaging and performance fixes.</p>
+      </description>
+    </release>
     <release version="0.1.91" date="2026-12-03">
       <description>
         <p>A variable named like a unit ("h = 5") no longer breaks that unit, temperature variables keep their scale ("c to F"), and conversions in brackets accept arithmetic inside ("2 * (3 km to m + 1) + 1").</p>

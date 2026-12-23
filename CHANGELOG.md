@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.1.92 - 2026-12-23
+
+### Added
+
+- **Text labels, as in Numi.** Words in front of the number name the line and are skipped: `rent 500` → `500`, `Rent: 500`, `car insurance 120`, `food 300 EUR` → `EUR 300`; the amount counts in the Total. Units, variables, functions and keywords are never taken for a label (`km 5`, `price 2`, `sqrt 16` work as before), and an unknown word inside an expression (`5 rent 3`, `500 rent`) is still an error.
 
 ### Fix
 
