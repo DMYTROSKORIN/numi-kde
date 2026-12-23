@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.93 - 2026-12-23
+
+### Fix
+
+- **The History button shows its `↺` again.** 0.1.92 drew it with a theme icon, which the KDE style does not paint on a button with its own background, so the title bar showed an empty spot. The button and the empty History are back to the `↺` glyph.
+- **A click on the workspace closes History.** Since 0.1.92 the open History drawer ignored clicks outside it. It closes again on a click outside, Esc, `Ctrl+H` (which did not close it either) or the History button; swiping from the window edge still does not open it.
+
 ## 0.1.92 - 2026-12-23
 
 ### Added

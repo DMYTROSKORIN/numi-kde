@@ -149,6 +149,9 @@ No context properties: `main.cpp` hands `documentModel`, `shortcutManager`, `upd
 `required property var`, delegates declare their roles as required properties (`pragma ComponentBehavior: Bound`).
 QML tests inject mocks with `QQuickView::setInitialProperties`. `qmllint` stays at 0 warnings (ctest `qmllint`);
 every control needs an `Accessible.name`, glyph buttons a tooltip too.
+Glyph buttons with a custom `background` draw a `Text` `contentItem` (`↺ ⚙ ? – □ ×`): under `org.kde.desktop` a
+ToolButton with its own `background` (or `background: null`) paints no `icon.name` at all. Theme icons are fine only
+on controls that keep the style's background (History pin/delete, Dismiss, Delete unpinned).
 
 ### Calculation Flow
 
@@ -308,7 +311,7 @@ Runs **after** the PR is merged into `main`.
 | `golden` | whole documents line-by-line vs `.expected` (rounding, scientific, complex, dates, unicode vars, units, time, totals, sum/product, edge cases, `math-audit.numi`) | `tests/fixtures/golden/` |
 | `golden-<locale>` | number input/output under `de_DE`, `es_ES`, `ru_RU` (decimal comma, groups, function arguments) | `tests/fixtures/golden-locale/` |
 | `documentmodel` | model roles, totals, history, autostart + migration — through the real engine process | `tests/qalc_test.cpp` |
-| `editor` | QML key handlers (Tab completion, Esc) in a QQuickView with a mock model; `Main.qml` loaded with initial properties, accessible names of the window buttons, editor and results | `tests/qalc_test.cpp` |
+| `editor` | QML key handlers (Tab completion, Esc) in a QQuickView with a mock model; `Main.qml` loaded with initial properties, accessible names of the window buttons, editor and results; rendered offscreen: History `↺` glyph painted, drawer opens/closes by button, outside click, Esc, `Ctrl+H`, no edge swipe (`NUMI_KDE_TEST_SCREENSHOTS=<dir>` saves the frames) | `tests/qalc_test.cpp` |
 | `qmllint` | `qmllint --max-warnings 0` over `kde/qml/*.qml` (skipped when qmllint is not installed) | `kde/CMakeLists.txt` |
 | `kwinrules` | KConfig rule writing in KWin 6 format, legacy cleanup; `WindowMemory` storage | `tests/qalc_test.cpp` |
 | `kwinscript` | KWin script in QJSEngine with mocked `workspace`/`callDBus`; D-Bus service/path/interface contract incl. live round trip (needs a session bus) | `tests/qalc_test.cpp` |
