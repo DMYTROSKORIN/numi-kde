@@ -79,9 +79,8 @@ Item {
         sequence: "Ctrl+N"
         context: Qt.ApplicationShortcut
         onActivated: {
-            if (documentModel) documentModel.saveSession()
+            documentModel.newDocument()   // saves the open document first
             page.sourceText = ""
-            documentModel.source = ""
         }
     }
 
@@ -158,7 +157,7 @@ Item {
                                     { label: "Dates",     text: "today + 2 weeks    now + 2 days    tomorrow + 5 days    today - 01.01.2000    01.01.2000 + 25 years" },
                                     { label: "Time",      text: "time    now    time + 60 min    time - 2 h" },
                                     { label: "Percent",   text: "20% of 500    10% from 200    500 + 20%" },
-                                    { label: "Keys",      text: "Tab — autocomplete    Ctrl+N — clear    Click result — copy" }
+                                    { label: "Keys",      text: "Tab — autocomplete    Ctrl+N — new document    Ctrl+H — history    Click result — copy" }
                                 ]
 
                                 delegate: Row {

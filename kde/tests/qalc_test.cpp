@@ -74,6 +74,8 @@ private:
     QString m_lastQuery;
 };
 
+void runHistorySuite();   // tests/history_test.cpp
+
 struct TestCase {
     const char *name;
     const char *input;
@@ -81,10 +83,10 @@ struct TestCase {
     bool expectOk;
 };
 
-static int passed = 0;
-static int failed = 0;
+int passed = 0;
+int failed = 0;
 
-static void check(const char *name, bool condition, const QString &got, const char *want) {
+void check(const char *name, bool condition, const QString &got, const char *want) {
     if (condition) {
         std::printf("  PASS  %s\n", name);
         ++passed;
@@ -1389,21 +1391,22 @@ static void runDocumentModelSuite() {
               model.hasTotal() ? QString::number(model.total()) : "no total", "100");
     }
 
-    // ── History persistence behavior ────────────────────────────────────────
+    // ── History persistence behavior (details: `history` suite) ──────────────
     {
         model.setSource("1 + 1");
         model.saveSession();
         model.saveSession();
 
-        const auto history = model.history();
-        bool ok = history.size() == 1
-               && history.first().toMap().value("text").toString() == "1 + 1";
+        HistoryModel *history = model.history();
+        bool ok = history->totalCount() == 1
+               && history->textOf(model.currentDocumentId()) == "1 + 1";
         check("DocumentModel history saves once", ok,
-              QString::number(history.size()), "1");
+              QString::number(history->totalCount()), "1");
 
+        model.newDocument();
         model.clearHistory();
-        check("DocumentModel clearHistory", model.history().isEmpty(),
-              QString::number(model.history().size()), "0");
+        check("DocumentModel clearHistory", history->totalCount() == 0,
+              QString::number(history->totalCount()), "0");
     }
 
     // ── Autostart desktop file ───────────────────────────────────────────────
@@ -2714,6 +2717,7 @@ int main(int argc, char *argv[]) {
     qputenv("HOME", tempHome.path().toUtf8());
     qputenv("XDG_CONFIG_HOME", tempHome.filePath(".config").toUtf8());
     qputenv("XDG_CACHE_HOME", tempHome.filePath(".cache").toUtf8());
+    qputenv("XDG_DATA_HOME", tempHome.filePath(".local/share").toUtf8());
     if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM"))
         qputenv("QT_QPA_PLATFORM", "offscreen");
     // libqalculate's Calculator() re-reads the locale from the environment
@@ -2797,6 +2801,9 @@ int main(int argc, char *argv[]) {
     } else if (suite == QStringLiteral("engine")) {
         std::printf("=== numi-kde Engine Process Test Suite ===\n\n");
         runEngineProcessSuite();
+    } else if (suite == QStringLiteral("history")) {
+        std::printf("=== numi-kde History Test Suite ===\n\n");
+        runHistorySuite();
     } else {
         std::printf("=== numi-kde QalcBridge Test Suite ===\n\n");
         QalcBridge bridge;

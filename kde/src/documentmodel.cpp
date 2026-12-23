@@ -18,6 +18,7 @@
 #include <QStandardPaths>
 #include <QHash>
 #include <QSaveFile>
+#include <QLocale>
 
 #ifndef NUMI_KDE_APP_ID
 #define NUMI_KDE_APP_ID "online.skorin.numi-kde"
@@ -58,8 +59,25 @@ DocumentModel::DocumentModel(QObject *parent)
         if (!m_source.trimmed().isEmpty() && m_source.trimmed() != QStringLiteral("/help"))
             evaluate();
     });
+    // Before QSettings below: the History store migrates the old `history=`
+    // key out of numi-kde.conf on first start.
+    m_history = new HistoryModel(this);
+    connect(m_history, &HistoryModel::entriesRemoved, this, [this](const QStringList &ids) {
+        // The open document was deleted from History: it stays on screen but
+        // is not written back unless it is edited again.
+        if (!m_currentId.isEmpty() && ids.contains(m_currentId)) {
+            m_dirty = false;
+            m_autosaveTimer->stop();
+            setCurrentId(QString());
+        }
+    });
+    connect(m_history, &HistoryModel::entriesRestored, this, [this](const QStringList &ids) {
+        if (!m_currentId.isEmpty()) return;
+        for (const QString &id : ids)
+            if (m_history->textOf(id) == m_source) { setCurrentId(id); break; }
+    });
+
     QSettings settings("numi-kde", "numi-kde");
-    m_history = settings.value("history").value<QVariantList>();
     m_decimalPlaces = qBound(0, settings.value("decimalPlaces", 3).toInt(), 10);
     m_defaultCurrency = settings.value("defaultCurrency", "USD").toString().toUpper();
 
@@ -68,6 +86,13 @@ DocumentModel::DocumentModel(QObject *parent)
     m_debounceTimer->setSingleShot(true);
     m_debounceTimer->setInterval(kMinDebounceMs); // adapted to the last evaluation, see onEvaluated()
     connect(m_debounceTimer, &QTimer::timeout, this, &DocumentModel::evaluate);
+
+    // Autosave: the open document is written into History 1.5 s after the
+    // last edit, so a crash or a kill loses at most that much typing.
+    m_autosaveTimer = new QTimer(this);
+    m_autosaveTimer->setSingleShot(true);
+    m_autosaveTimer->setInterval(1500);
+    connect(m_autosaveTimer, &QTimer::timeout, this, &DocumentModel::autosave);
 
     m_engine->configure(m_decimalPlaces, m_defaultCurrency);
     m_engine->start();
@@ -86,6 +111,8 @@ void DocumentModel::setSource(const QString &source)
     if (source.trimmed() == "/help") {
         if (m_source == source) return;
         m_source = source;
+        m_dirty = true;
+        m_autosaveTimer->start();
         m_debounceTimer->stop();
         ++m_evalGeneration;   // anything still in flight is obsolete
         emit sourceChanged();
@@ -107,6 +134,8 @@ void DocumentModel::setSource(const QString &source)
 
     if (m_source == source) return;
     m_source = source;
+    m_dirty = true;
+    m_autosaveTimer->start();
     emit sourceChanged();
     // Not restarted by every keypress: with a long interval, continuous typing
     // would otherwise postpone the evaluation until the user pauses.
@@ -117,7 +146,6 @@ void DocumentModel::setSource(const QString &source)
 int DocumentModel::errorCount() const { return m_errorCount; }
 int DocumentModel::resultCount() const { return m_resultCount; }
 bool DocumentModel::hasTotal() const { return m_hasTotal; }
-QVariantList DocumentModel::history() const { return m_history; }
 int DocumentModel::decimalPlaces() const { return m_decimalPlaces; }
 double DocumentModel::total() const { return m_total; }
 QString DocumentModel::totalUnit() const { return m_totalUnit; }
@@ -271,39 +299,75 @@ void DocumentModel::copyText(const QString &text)
 
 void DocumentModel::saveSession()
 {
-    if (m_source.trimmed().isEmpty() || m_source.trimmed() == "/help") return;
+    autosave();
+}
 
-    if (!m_history.isEmpty()) {
-        const auto last = m_history.first().toMap();
-        if (last.value("text").toString() == m_source) return;
+void DocumentModel::autosave()
+{
+    m_autosaveTimer->stop();
+    if (!m_dirty) return;
+    m_dirty = false;
+
+    const QString trimmed = m_source.trimmed();
+    if (trimmed.isEmpty() || trimmed == QStringLiteral("/help")) {
+        // The document was emptied: its last content stays in History and the
+        // next text starts a new document instead of overwriting it.
+        setCurrentId(QString());
+        return;
     }
-
-    QVariantMap entry;
-    entry["text"] = m_source;
-    entry["timestamp"] = QDateTime::currentDateTime().toString("MMM d, hh:mm");
-
-    m_history.prepend(entry);
-    if (m_history.size() > 25)
-        m_history.removeLast();
-
-    QSettings settings("numi-kde", "numi-kde");
-    settings.setValue("history", m_history);
-    emit historyChanged();
+    const QString summary = (m_evaluatedSource == m_source) ? summaryText() : QString();
+    setCurrentId(m_history->upsert(m_currentId, m_source, summary));
 }
 
-void DocumentModel::restoreSession(int index)
+void DocumentModel::newDocument()
 {
-    if (index < 0 || index >= m_history.size()) return;
-    const auto entry = m_history.at(index).toMap();
-    setSource(entry.value("text").toString());
+    autosave();
+    setSource(QString());
+    m_dirty = false;
+    m_autosaveTimer->stop();
+    setCurrentId(QString());
 }
 
-void DocumentModel::clearHistory()
+bool DocumentModel::openDocument(const QString &id)
 {
-    m_history.clear();
-    QSettings settings("numi-kde", "numi-kde");
-    settings.remove("history");
-    emit historyChanged();
+    const QString text = m_history->textOf(id);
+    if (text.isEmpty()) return false;
+
+    // Never replace the open document before it is saved.
+    autosave();
+    if (id == m_currentId && m_source == text)
+        return true;
+
+    const QString previous = m_currentId;
+    setCurrentId(id);
+    setSource(text);
+    m_dirty = false;          // opening is not an edit: the entry keeps its place
+    m_autosaveTimer->stop();
+    emit documentOpened(id, previous);
+    return true;
+}
+
+int DocumentModel::clearHistory()
+{
+    autosave();
+    return m_history->clearUnpinned();
+}
+
+void DocumentModel::setCurrentId(const QString &id)
+{
+    if (m_currentId == id) return;
+    m_currentId = id;
+    m_history->setCurrentId(id);
+    emit currentDocumentChanged();
+}
+
+QString DocumentModel::summaryText() const
+{
+    if (m_hasTotal)
+        return tr("Total: %1").arg(QLocale().toString(m_total, 'f', m_decimalPlaces));
+    if (m_resultCount > 0)
+        return m_resultCount == 1 ? tr("1 result") : tr("%1 results").arg(m_resultCount);
+    return QStringLiteral("");
 }
 
 QString DocumentModel::completeWord(const QString &prefix)
@@ -386,6 +450,7 @@ bool DocumentModel::applyKWinRules(bool keepAbove)
 void DocumentModel::evaluate()
 {
     m_engine->configure(m_decimalPlaces, m_defaultCurrency);
+    m_inflightSource = m_source;
     m_engine->evaluate(++m_evalGeneration, m_source);
     m_evalTimer.start();
 }
@@ -444,6 +509,10 @@ void DocumentModel::onEvaluated(quint64 generation, const QList<LineResult> &qal
     }
 
     emit linesChanged();
+
+    m_evaluatedSource = m_inflightSource;
+    if (!m_currentId.isEmpty())
+        m_history->setSummary(m_currentId, m_evaluatedSource, summaryText());
 }
 
 // Replaces the rows with a fresh evaluation, telling the views only what changed.

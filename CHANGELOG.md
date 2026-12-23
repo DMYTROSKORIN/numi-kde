@@ -25,12 +25,19 @@
 - **Rounding.** Results are rounded from libqalculate's exact value (`(86.67 * 25525 + 34)^2` → `…653.063`, was `.062`); `1.4999999995` no longer rounds up to `2` at 0 decimals; `0.0005` at 3 decimals is `0.001`, not `5e-4`.
 - **Dates.** `31.12.99` is 1999 (two-digit years within 20 years ahead are this century); spans chain (`31.01.2024 + 1 month + 1 day`); business days (`01.01.2024 + 10 business days` → `15.01.2024`); other date arithmetic is an error instead of nonsense.
 - **Smaller things.** `log(100)` is the decimal logarithm (`2`; `ln` is natural); `€100`, `$100 + $50`, `100 € to $`; `6 divided by 2`, `2 x 3`; `10 sec` (was secant); `5'10" to cm`; `2^53 to hex` and `2.5 to hex` (`0x2.8`); clock times `12:30`, `9:15 + 45 min`, `17:00 - 8:30`; complex roots without `interval(…)`.
+- **History never loses a document.** Clicking an entry used to replace the text in the editor without saving it (also after opening the drawer by a swipe from the left edge), and a crash or `kill` lost everything typed since the window was last hidden. The open document is now saved 1.5 s after the last edit, on hide, on quit, at logout and on `SIGTERM`/`SIGINT`/`SIGHUP`; opening an old document saves the current one first and shows *Go back*. The drawer no longer opens by an edge swipe.
+- **One document, one entry.** Editing a document updates its entry and moves it to the top instead of adding a near-identical copy each time the window is hidden; reopening a document and hiding the window no longer duplicates it.
 
 ### Performance
 
 - **Idle window no longer burns CPU.** The cursor blinked through an endless animation that kept Qt Quick rendering about 40 frames per second while the window was open (1.8 % CPU, 123 wakeups/s idle). It now blinks like the Breeze cursor, at the system rate, and stops when the editor loses focus.
 - **Typing updates only the rows that changed.** Every keypress rebuilt the whole result and highlight columns; now changed lines are updated and new or deleted lines inserted or removed.
 - **Faster recalculation.** libqalculate is called on the engine thread directly instead of through its polling worker thread (results appear several times sooner); a line whose result cannot have changed is not calculated again, so one slow line no longer keeps a CPU core busy while you type elsewhere; progress messages from the engine are sent at most four times a second; the delay before recalculating follows how long the last calculation took.
+
+### Changed
+
+- **History drawer.** Each entry shows the document's first line (or its `#` heading), the number of lines, the total and a local date ("14:05", "Yesterday, 18:40", "20 Dec 2025"), grouped into Pinned / Today / Yesterday / Earlier with a marker on the open document. Search over the whole text, pin documents (kept when clearing and never pushed out), delete one (`Delete`), and *Delete unpinned…* with a confirmation and *Undo*. `Ctrl+H` opens it; it works from the keyboard (type to search, `↑`/`↓`, `Enter`, `Delete`, `Esc`). The button has a proper icon and tooltip.
+- **Storage.** Documents moved from `~/.config/numi-kde/numi-kde.conf` to `~/.local/share/numi-kde/history.json` (migrated once on first start); up to 100 unpinned documents are kept.
 
 ## 0.1.91 - 2026-12-03
 

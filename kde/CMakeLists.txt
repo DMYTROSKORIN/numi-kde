@@ -76,6 +76,10 @@ qt_add_executable(numi-kde
   src/main.cpp
   src/documentmodel.cpp
   src/documentmodel.h
+  src/historymodel.cpp
+  src/historymodel.h
+  src/unixsignalwatcher.cpp
+  src/unixsignalwatcher.h
   src/engineclient.cpp
   src/engineclient.h
   src/engineprotocol.cpp
@@ -115,6 +119,7 @@ qt_add_qml_module(numi-kde
     qml/SettingsPane.qml
     qml/SettingsWindow.qml
     qml/HistoryPane.qml
+    qml/HistoryNotice.qml
 )
 # Bytecode only, no qmlcachegen C++ (AOT): the generated C++ links against
 # QQmlPrivate::AOTCompiledContext, which pins the binary (and the RPM) to
@@ -215,7 +220,10 @@ enable_testing()
 
 add_executable(numi-kde-tests
   tests/qalc_test.cpp
+  tests/history_test.cpp
   src/documentmodel.cpp
+  src/historymodel.cpp
+  src/unixsignalwatcher.cpp
   src/engineclient.cpp
   src/engineprotocol.cpp
   src/qalcbridge.cpp
@@ -275,10 +283,11 @@ foreach(numi_locale de_DE es_ES ru_RU)
 endforeach()
 add_test(NAME engine-stress COMMAND numi-kde-tests stress)
 add_test(NAME engine-process COMMAND numi-kde-tests engine)
+add_test(NAME history COMMAND numi-kde-tests history)
 add_test(NAME install-helper COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/shell/test-install-helper.sh)
 add_test(NAME semgrep-wrapper COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/shell/test-check-semgrep.sh)
 add_test(NAME uninstall-purge COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/shell/test-uninstall-purge.sh)
-set_tests_properties(qalc-math documentmodel editor-keyhandlers kwinrules kwinscript-dbus kde-integration golden engine-stress engine-process
+set_tests_properties(qalc-math documentmodel editor-keyhandlers kwinrules kwinscript-dbus kde-integration golden engine-stress engine-process history
   PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 # ── Packaging ────────────────────────────────────────────────────────────────
