@@ -314,7 +314,9 @@ QString DocumentModel::highlightExample(const QString &line) const
 void DocumentModel::setKeepAbove(bool above)
 {
     m_keepAbove = above;
-    if (applyKWinRules(above))
+    // KWin rules are the Wayland mechanism only; on X11 (and offscreen) the
+    // window state below is enough and kwinrulesrc must stay untouched.
+    if (KWindowSystem::isPlatformWayland() && applyKWinRules(above))
         KWinRuleManager::reloadKWin();
 
     for (QWindow *win : qApp->allWindows()) {

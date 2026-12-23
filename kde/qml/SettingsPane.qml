@@ -6,6 +6,11 @@ import org.kde.kquickcontrols as KQuickControls
 Item {
     id: root
 
+    // Screen readers (Orca): every control carries an accessible name; the
+    // spin boxes and fields get the text of the label next to them.
+    Accessible.role: Accessible.Pane
+    Accessible.name: qsTr("Numi-KDE settings")
+
     property var appWindow: null
 
     // Propagate layout's natural size so SettingsWindow can size itself to content
@@ -51,8 +56,9 @@ Item {
         // ── Numeric settings ─────────────────────────────────────────
         RowLayout {
             Layout.fillWidth: true
-            Controls.Label { text: qsTr("Font size"); Layout.fillWidth: true }
+            Controls.Label { id: fontSizeLabel; text: qsTr("Font size"); Layout.fillWidth: true }
             Controls.SpinBox {
+                Accessible.name: fontSizeLabel.text
                 from: 11; to: 24
                 value: appWindow ? appWindow.fontSize : 16
                 onValueModified: if (appWindow) appWindow.fontSize = value
@@ -60,8 +66,10 @@ Item {
         }
         RowLayout {
             Layout.fillWidth: true
-            Controls.Label { text: qsTr("Result width"); Layout.fillWidth: true }
+            Controls.Label { id: resultWidthLabel; text: qsTr("Result width"); Layout.fillWidth: true }
             Controls.SpinBox {
+                Accessible.name: resultWidthLabel.text
+                Accessible.description: qsTr("Width of the result column in pixels")
                 from: 80; to: 720
                 stepSize: 4
                 value: appWindow ? appWindow.resultWidth : 124
@@ -70,8 +78,9 @@ Item {
         }
         RowLayout {
             Layout.fillWidth: true
-            Controls.Label { text: qsTr("Decimal places"); Layout.fillWidth: true }
+            Controls.Label { id: decimalsLabel; text: qsTr("Decimal places"); Layout.fillWidth: true }
             Controls.SpinBox {
+                Accessible.name: decimalsLabel.text
                 from: 0; to: 10
                 value: appWindow ? appWindow.decimalPlaces : 3
                 onValueModified: if (appWindow) appWindow.decimalPlaces = value
@@ -83,8 +92,10 @@ Item {
         // ── Default currency ─────────────────────────────────────────
         RowLayout {
             Layout.fillWidth: true
-            Controls.Label { text: qsTr("Default currency"); Layout.fillWidth: true }
+            Controls.Label { id: currencyLabel; text: qsTr("Default currency"); Layout.fillWidth: true }
             Controls.TextField {
+                Accessible.name: currencyLabel.text
+                Accessible.description: qsTr("Three-letter currency code used when currencies are mixed, for example USD")
                 implicitWidth: 72
                 text: documentModel ? documentModel.defaultCurrency : "USD"
                 maximumLength: 5
@@ -105,7 +116,7 @@ Item {
             Layout.fillWidth: true
             spacing: 6
 
-            Controls.Label { text: qsTr("Global hotkey") }
+            Controls.Label { id: hotkeyLabel; text: qsTr("Global hotkey") }
 
             // Standard KDE recorder: accepts any sequence and asks about
             // conflicts with other global shortcuts before applying.
@@ -113,6 +124,8 @@ Item {
                 id: hotkeyItem
                 Layout.fillWidth: true
                 showClearButton: false
+                Accessible.name: hotkeyLabel.text
+                Accessible.description: qsTr("Shortcut that shows or hides Numi-KDE from anywhere; also editable in System Settings, Shortcuts")
                 keySequence: shortcutManager ? shortcutManager.sequence : "Ctrl+Alt+1"
                 onKeySequenceModified: {
                     if (shortcutManager)
@@ -124,6 +137,9 @@ Item {
                 Layout.fillWidth: true
                 visible: shortcutManager && shortcutManager.status.length > 0
                 text: shortcutManager ? shortcutManager.status : ""
+                // Announced when it appears ("Shortcut saved", "Shortcut is already used").
+                Accessible.role: Accessible.AlertMessage
+                Accessible.name: text
                 color: text === "Shortcut saved" ? "#4CAF50" : "#f44336"
                 font.bold: true
             }
@@ -139,9 +155,15 @@ Item {
             font.italic: true
             horizontalAlignment: Text.AlignHCenter
 
+            readonly property string projectUrl: "https://github.com/DMYTROSKORIN/numi-kde"
+            Accessible.role: Accessible.Link
+            Accessible.name: text
+            Accessible.description: qsTr("Opens the project page in the browser")
+            Accessible.onPressAction: Qt.openUrlExternally(projectUrl)
+
             HoverHandler { id: aboutHover; cursorShape: Qt.PointingHandCursor }
             TapHandler {
-                onTapped: Qt.openUrlExternally("https://github.com/DMYTROSKORIN/numi-kde")
+                onTapped: Qt.openUrlExternally(parent.projectUrl)
             }
         }
     }

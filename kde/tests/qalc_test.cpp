@@ -3,6 +3,10 @@
 #include "../src/kwinrulemanager.h"
 #include "../src/windowmemory.h"
 #include "../src/engineclient.h"
+#include "../src/shortcutmanager.h"
+#include <QAction>
+#include <QSettings>
+#include <memory>
 #include <QEventLoop>
 #include <QSignalSpy>
 #include <KConfig>
@@ -1204,6 +1208,17 @@ static void runSuite(QalcBridge &bridge) {
 
 #include <QSignalSpy>
 #include <QTest>
+#include <kconfig_version.h>
+
+// KConfig::sync() is deprecated since KF 6.33 (syncNow()).
+static void syncKConfig(KConfig &cfg)
+{
+#if KCONFIG_VERSION >= QT_VERSION_CHECK(6, 33, 0)
+    cfg.syncNow();
+#else
+    cfg.sync();
+#endif
+}
 
 static void runDocumentModelSuite() {
     DocumentModel model;
@@ -1415,7 +1430,7 @@ static void runDocumentModelSuite() {
         QDir().mkpath(autostartDir);
         {
             QFile legacy(legacyPath);
-            legacy.open(QIODevice::WriteOnly | QIODevice::Text);
+            QVERIFY(legacy.open(QIODevice::WriteOnly | QIODevice::Text));
             legacy.write("[Desktop Entry]\nType=Application\nExec=/usr/bin/numi-kde --hidden\n");
         }
         model.migrateLegacyState();
@@ -1709,7 +1724,7 @@ static void runKWinRulesSuite() {
     // numi-kde <= 0.1.80 wrote, listed via the KWin 5 count= key.
     {
         QFile f(path);
-        f.open(QIODevice::WriteOnly | QIODevice::Text);
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Text));
         f.write(QStringLiteral(
             "[General]\ncount=1\nrules=%1\n\n"
             "[%1]\nDescription=User rule for Firefox\nwmclass=firefox\nwmclassmatch=1\n\n"
@@ -1765,7 +1780,7 @@ static void runKWinRulesSuite() {
         {
             KConfig cfg(path, KConfig::SimpleConfig);
             KConfigGroup(&cfg, groupName).writeEntry("position", "640,480");
-            cfg.sync();
+            syncKConfig(cfg);
         }
         spec.keepAbove = false;
         const bool changed = mgr.ensureRule(spec);
@@ -1784,7 +1799,7 @@ static void runKWinRulesSuite() {
         {
             KConfig cfg(path, KConfig::SimpleConfig);
             KConfigGroup(&cfg, "General").writeEntry("Order", QStringList{foreignId});
-            cfg.sync();
+            syncKConfig(cfg);
         }
         KWinRuleManager::RuleSpec second = spec;
         second.description = QStringLiteral("Numi-KDE settings window (managed by numi-kde)");
@@ -1824,6 +1839,159 @@ static void runWindowMemorySuite() {
     }
 }
 
+
+// ── Global shortcut policy (audit 2026-12-23 kde-compat #4) ──────────────────
+// kglobalshortcutsrc is the source of truth: a shortcut changed in System
+// Settings must survive a restart; our QSettings copy is only a first seed.
+
+class FakeShortcutBackend : public ShortcutBackend
+{
+public:
+    QKeySequence stored;           // what kglobalshortcutsrc holds
+    QKeySequence registeredDefault;
+    QStringList takenByOthers;
+    int assignCalls = 0;
+
+    QKeySequence registerAction(QAction *, const QKeySequence &def, const QKeySequence &initial) override
+    {
+        registeredDefault = def;
+        if (stored.isEmpty())
+            stored = initial;      // first registration ever
+        return stored;
+    }
+    bool assign(QAction *, const QKeySequence &shortcut) override
+    {
+        ++assignCalls;
+        stored = shortcut;
+        return true;
+    }
+    bool isAvailable(const QKeySequence &shortcut) const override
+    {
+        return !takenByOthers.contains(shortcut.toString(QKeySequence::PortableText));
+    }
+    void changeInSystemSettings(QAction *action, const QString &seq)
+    {
+        stored = QKeySequence::fromString(seq, QKeySequence::PortableText);
+        emit changedExternally(action, stored);
+    }
+};
+
+static void runShortcutSuite() {
+    QSettings settings(QStringLiteral("numi-kde"), QStringLiteral("numi-kde"));
+    const auto key = [](const char *s) { return QKeySequence::fromString(QLatin1String(s), QKeySequence::PortableText); };
+    {
+        // User changed Ctrl+Alt+1 to Alt+1 in System Settings; our old copy still says Ctrl+Alt+1.
+        settings.setValue(QStringLiteral("globalShortcut"), QStringLiteral("Ctrl+Alt+1"));
+        QAction action;
+        action.setObjectName(QStringLiteral("toggle-window"));
+        auto backend = std::make_unique<FakeShortcutBackend>();
+        backend->stored = key("Alt+1");
+        FakeShortcutBackend *fake = backend.get();
+        ShortcutManager manager(&action, std::move(backend));
+        check("shortcut: start keeps the shortcut changed in System Settings",
+              manager.sequence() == QStringLiteral("Alt+1") && fake->stored == key("Alt+1") && fake->assignCalls == 0,
+              manager.sequence() + " stored=" + fake->stored.toString() + " assigns=" + QString::number(fake->assignCalls),
+              "Alt+1 stored=Alt+1 assigns=0");
+        check("shortcut: default stays Ctrl+Alt+1, action uses the active key",
+              fake->registeredDefault == key("Ctrl+Alt+1") && action.shortcut() == key("Alt+1"),
+              fake->registeredDefault.toString() + " / " + action.shortcut().toString(), "Ctrl+Alt+1 / Alt+1");
+
+        QSignalSpy spy(&manager, &ShortcutManager::sequenceChanged);
+        fake->changeInSystemSettings(&action, QStringLiteral("Meta+Space"));
+        check("shortcut: change in System Settings while running is picked up",
+              manager.sequence() == QStringLiteral("Meta+Space") && spy.count() == 1,
+              manager.sequence() + " signals=" + QString::number(spy.count()), "Meta+Space signals=1");
+
+        fake->takenByOthers << QStringLiteral("Meta+E");
+        manager.applyKeySequence(key("Meta+E"));
+        check("shortcut: a key still owned by another component is refused without a prompt",
+              manager.sequence() == QStringLiteral("Meta+Space") && fake->assignCalls == 0
+                  && manager.status() == QStringLiteral("Shortcut is already used"),
+              manager.sequence() + " / " + manager.status(), "Meta+Space / Shortcut is already used");
+
+        manager.applyKeySequence(key("Meta+J"));
+        check("shortcut: a key picked in our settings is assigned and persisted",
+              manager.sequence() == QStringLiteral("Meta+J") && fake->stored == key("Meta+J") && fake->assignCalls == 1
+                  && manager.status() == QStringLiteral("Shortcut saved"),
+              manager.sequence() + " stored=" + fake->stored.toString() + " / " + manager.status(),
+              "Meta+J stored=Meta+J / Shortcut saved");
+    }
+    {
+        // Fresh kglobalaccel, no previous version: the default is registered.
+        settings.remove(QStringLiteral("globalShortcut"));
+        QAction action;
+        action.setObjectName(QStringLiteral("toggle-window"));
+        auto backend = std::make_unique<FakeShortcutBackend>();
+        FakeShortcutBackend *fake = backend.get();
+        ShortcutManager manager(&action, std::move(backend));
+        check("shortcut: first start registers the default Ctrl+Alt+1",
+              manager.sequence() == QStringLiteral("Ctrl+Alt+1") && fake->stored == key("Ctrl+Alt+1"),
+              manager.sequence(), "Ctrl+Alt+1");
+    }
+    {
+        // kglobalaccel lost its entry, an older version stored Meta+K: seed with it.
+        settings.setValue(QStringLiteral("globalShortcut"), QStringLiteral("Meta+K"));
+        QAction action;
+        action.setObjectName(QStringLiteral("toggle-window"));
+        auto backend = std::make_unique<FakeShortcutBackend>();
+        FakeShortcutBackend *fake = backend.get();
+        ShortcutManager manager(&action, std::move(backend));
+        check("shortcut: legacy QSettings value only seeds an empty kglobalaccel",
+              manager.sequence() == QStringLiteral("Meta+K") && fake->registeredDefault == key("Ctrl+Alt+1"),
+              manager.sequence() + " default=" + fake->registeredDefault.toString(), "Meta+K default=Ctrl+Alt+1");
+        settings.remove(QStringLiteral("globalShortcut"));
+    }
+}
+
+// ── Settings accessibility (audit 2026-12-23 kde-compat #10) ─────────────────
+// Every interactive control of the settings window needs an accessible name,
+// otherwise Orca reads only "spin box" / "edit". Loads the real SettingsPane.qml.
+
+static QString accessibleName(QObject *item)
+{
+    // Accessible.* is an attached object parented to its item.
+    for (QObject *child : item->children()) {
+        if (qstrcmp(child->metaObject()->className(), "QQuickAccessibleAttached") == 0)
+            return child->property("name").toString();
+    }
+    return {};
+}
+
+static void runSettingsAccessibilitySuite() {
+    QQuickView view;
+    view.rootContext()->setContextProperty("documentModel", nullptr);
+    view.rootContext()->setContextProperty("shortcutManager", nullptr);
+    view.rootContext()->setContextProperty("updateChecker", nullptr);
+    view.setSource(QUrl::fromLocalFile(QStringLiteral(NUMI_KDE_QML_DIR "/SettingsPane.qml")));
+    if (view.status() != QQuickView::Ready || !view.rootObject()) {
+        QString errors;
+        for (const QQmlError &e : view.errors()) errors += e.toString() + QLatin1Char('\n');
+        if (errors.contains(QStringLiteral("kquickcontrols"))) {
+            // kf6-kdeclarative (KeySequenceItem) is a runtime dependency, not a build one.
+            std::printf("  SKIP  settings a11y: org.kde.kquickcontrols is not installed\n");
+            return;
+        }
+        check("settings a11y: SettingsPane.qml loads", false, errors, "Ready");
+        return;
+    }
+
+    QStringList unnamed;
+    int controls = 0;
+    const QList<QQuickItem *> items = view.rootObject()->findChildren<QQuickItem *>();
+    for (QQuickItem *item : items) {
+        const QString cls = QString::fromLatin1(item->metaObject()->className());
+        const bool control = cls.contains(QStringLiteral("SpinBox")) || cls.contains(QStringLiteral("TextField"))
+                          || cls.contains(QStringLiteral("CheckBox")) || cls.startsWith(QStringLiteral("KeySequenceItem"));
+        if (!control || cls.contains(QStringLiteral("Background"))) continue;
+        ++controls;
+        QString name = accessibleName(item);
+        if (name.isEmpty()) name = item->property("text").toString();   // CheckBox: text is the name
+        if (name.trimmed().isEmpty()) unnamed << cls;
+    }
+    check("settings a11y: every control has an accessible name",
+          controls >= 10 && unnamed.isEmpty(),
+          QString::number(controls) + " controls, unnamed: " + unnamed.join(", "), ">= 10 controls, unnamed: ");
+}
 
 // ── KWin script (resources/kwin-script/contents/code/main.js) ────────────────
 // The script runs inside KWin, which we cannot start in CI. Instead it runs in
@@ -2051,7 +2219,7 @@ static void runGoldenSuite(bool record, const QString &subdir = QStringLiteral("
         const QString expectedPath = dir.filePath(QString(name).replace(QStringLiteral(".numi"), QStringLiteral(".expected")));
         if (record) {
             QFile f(expectedPath);
-            f.open(QIODevice::WriteOnly | QIODevice::Text);
+            QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Text));
             f.write((actual.join(QLatin1Char('\n')) + QLatin1Char('\n')).toUtf8());
             std::printf("  RECORDED  %s (%d lines)\n", qPrintable(name), int(actual.size()));
             continue;
@@ -2264,6 +2432,63 @@ static void runEngineProcessSuite() {
         check("engine: the newest document is delivered after rapid supersedes", delivered.contains(12),
               QStringLiteral("delivered generations: %1").arg([&]{ QStringList l; for (auto g : delivered) l << QString::number(g); return l.join(","); }()), "… 12");
     }
+    {
+        // Assigning to a name libqalculate defines itself (the unknown x, the
+        // constant e) used to replace its global object; the next document that
+        // relied on it (sum/integrate/diff default variable) crashed the engine.
+        const int restartsBefore = engine.restartCount();
+        struct Step { QString source; QString expected; };
+        const QList<Step> steps = {
+            {QStringLiteral("x = 5"), QStringLiteral("5")},
+            {QStringLiteral("sum(x^2, 1, 10, x)"), QStringLiteral("385")},
+            {QStringLiteral("x = 5"), QStringLiteral("5")},
+            {QStringLiteral("integrate(x^2, 0, 3)"), QStringLiteral("9")},
+            {QStringLiteral("x = 5"), QStringLiteral("5")},
+            {QStringLiteral("diff(x^3)"), QStringLiteral("3x^2")},
+            {QStringLiteral("y = 2"), QStringLiteral("2")},
+            {QStringLiteral("sum(y^2, 1, 3, y)"), QStringLiteral("14")},
+            {QStringLiteral("x = 5\nx * 2"), QStringLiteral("10")},
+            {QStringLiteral("e = 3"), QStringLiteral("3")},
+            {QStringLiteral("round(e, 2)"), QStringLiteral("2.72")},
+        };
+        quint64 gen = 100;
+        for (const Step &step : steps) {
+            const QList<LineResult> r = evaluateAndWait(engine, ++gen, step.source, 10000, &ok);
+            const QString got = ok && !r.isEmpty() ? (r.last().ok ? r.last().result : r.last().error) : QStringLiteral("timeout");
+            const QByteArray name = QStringLiteral("engine: global variable names survive user assignments: %1")
+                                        .arg(QString(step.source).replace('\n', QLatin1String("; "))).toUtf8();
+            check(name.constData(), got == step.expected, got, step.expected.toUtf8().constData());
+        }
+        check("engine: no engine restart after assigning x/y/e", engine.restartCount() == restartsBefore,
+              QString::number(engine.restartCount() - restartsBefore), "0");
+    }
+    {
+        // Sync replies must not pile up: the engine acknowledges every cancel and
+        // configure, and those acks used to stay in EngineClient forever (one per
+        // keystroke on a document long enough to still be running).
+        QString doc;
+        for (int i = 1; i <= 300; ++i)
+            doc += QStringLiteral("%1 * 3 + sqrt(%1) to km\n").arg(i);
+        quint64 gen = 200;
+        for (int i = 0; i < 150; ++i) {
+            engine.evaluate(++gen, doc + QString::number(i));
+            if (i % 10 == 0) {
+                engine.configure(2, QStringLiteral("USD"));
+                engine.highlight(QStringLiteral("1 + %1").arg(i));
+            }
+            QElapsedTimer t; t.start();
+            while (t.elapsed() < 15)
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
+        }
+        const QList<LineResult> r = evaluateAndWait(engine, ++gen, QStringLiteral("6 * 7"), 20000, &ok);
+        check("engine: still answers after a typing burst on a long document", ok && r.size() == 1 && r.at(0).result == "42",
+              ok && r.size() == 1 ? r.at(0).result : "timeout", "42");
+        QElapsedTimer settle; settle.start();
+        while (settle.elapsed() < 500)
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        check("engine: no sync replies are retained after the burst (cancel/configure acks dropped)",
+              engine.pendingSyncReplies() == 0, QString::number(engine.pendingSyncReplies()), "0");
+    }
 }
 
 int main(int argc, char *argv[]) {
@@ -2338,6 +2563,11 @@ int main(int argc, char *argv[]) {
         runKWinRulesSuite();
         std::printf("\n=== numi-kde Window Memory Test Suite ===\n\n");
         runWindowMemorySuite();
+    } else if (suite == QStringLiteral("integration")) {
+        std::printf("=== numi-kde KDE Integration: Global Shortcut ===\n\n");
+        runShortcutSuite();
+        std::printf("\n=== numi-kde Settings Accessibility Test Suite ===\n\n");
+        runSettingsAccessibilitySuite();
     } else if (suite == QStringLiteral("kwinscript")) {
         std::printf("=== numi-kde KWin Script Test Suite ===\n\n");
         runKWinScriptSuite();

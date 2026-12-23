@@ -7,11 +7,17 @@ on:
     branches: [main]
 
 jobs:
+  # Every supported Fedora: the release RPM is built on the oldest one and
+  # must also build, pass and package on the newer one (audit: kde-compat #1).
   build-and-test:
-    name: Build & Test (Fedora 44)
+    name: Build & Test (Fedora ${{ matrix.fedora }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        fedora: ['44', '45']
     container:
-      image: fedora:44
+      image: fedora:${{ matrix.fedora }}
 
     steps:
       - name: Install build dependencies
@@ -21,12 +27,15 @@ jobs:
             qt6-qtbase-devel qt6-qtdeclarative-devel \
             kf6-kwindowsystem-devel kf6-kglobalaccel-devel \
             kf6-kconfig-devel kf6-kdbusaddons-devel kf6-knotifications-devel \
-            libqalculate-devel dbus-daemon glibc-langpack-en glibc-langpack-de glibc-langpack-es glibc-langpack-ru rpm-build
+            libqalculate-devel dbus-daemon glibc-langpack-en glibc-langpack-de glibc-langpack-es glibc-langpack-ru \
+            rpm-build cpio binutils kf6-kdeclarative kf6-qqc2-desktop-style
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # RelWithDebInfo: FORTIFY needs optimisation, and the packaging check
+      # below verifies the hardening of the binaries that go into the RPM.
       - name: Configure
-        run: cmake -S kde -B build -GNinja -DCMAKE_BUILD_TYPE=Debug
+        run: cmake -S kde -B build -GNinja -DCMAKE_BUILD_TYPE=RelWithDebInfo
 
       - name: Build
         run: cmake --build build --target numi-kde numi-kde-tests
@@ -98,10 +107,16 @@ jobs:
         run: semgrep --config .semgrep.yml --error kde/src kde/tests
 
       - name: ShellCheck
-        run: shellcheck packaging/install.sh packaging/uninstall.sh scripts/check-semgrep.sh scripts/check-rpm-contents.sh scripts/e2e-window-position.sh kde/resources/numi-kde-install-update.sh kde/tests/shell/test-install-helper.sh
+        run: |
+          shellcheck -x packaging/install.sh packaging/uninstall.sh scripts/check-semgrep.sh scripts/check-rpm-contents.sh \
+            scripts/e2e-window-position.sh kde/resources/numi-kde-install-update.sh .githooks/pre-commit \
+            kde/tests/shell/test-install-helper.sh kde/tests/shell/test-check-semgrep.sh kde/tests/shell/test-uninstall-purge.sh
 
-      - name: Install helper tests
-        run: bash kde/tests/shell/test-install-helper.sh
+      - name: Shell tests (install helper, semgrep wrapper, uninstall --purge)
+        run: |
+          bash kde/tests/shell/test-install-helper.sh
+          bash kde/tests/shell/test-check-semgrep.sh
+          bash kde/tests/shell/test-uninstall-purge.sh
 
       - name: Validate desktop entry and AppStream metadata
         run: |

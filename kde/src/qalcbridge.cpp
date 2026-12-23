@@ -1700,6 +1700,13 @@ QList<LineResult> QalcBridge::evaluateDocument(const QString &source,
         return unit;
     };
 
+    // Local (user) variables were all deleted above, so whatever is still active belongs
+    // to libqalculate's own definitions and must never be replaced by an assignment.
+    auto isGlobalVariableWord = [&](const QString &word) -> bool {
+        const Variable *v = m_calc->getActiveVariable(word.toStdString());
+        return v && !v->isLocal();
+    };
+
     QSet<QString> conflictingInternalNames;
     for (const QString &rawLn : lines) {
         QString t = rawLn.trimmed();
@@ -1714,7 +1721,12 @@ QList<LineResult> QalcBridge::evaluateDocument(const QString &source,
         // unit inside libqalculate and break its other spellings ("hours" became
         // h*o*u*r*s). It lives under a prefixed name; the bare word still means the
         // variable in this document, except where only a unit fits (see substituteVars).
-        if (!displayName.contains(QLatin1Char(' ')) && isUnitWord(displayName))
+        // The same goes for a name libqalculate already defines as a variable (the
+        // unknowns x, y, z, constants such as e): assigning to it replaced the global
+        // object, and libqalculate keeps raw pointers to it (the default variable of
+        // sum/integrate/solve/diff), so the next document crashed the engine.
+        if (!displayName.contains(QLatin1Char(' '))
+            && (isUnitWord(displayName) || isGlobalVariableWord(displayName)))
             internalName = QStringLiteral("nv_") + internalName;
         if (!m_displayToInternal.contains(displayName)) {
             if (m_internalToDisplay.contains(internalName)) {

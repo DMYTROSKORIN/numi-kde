@@ -8,7 +8,20 @@
 #include <QStandardPaths>
 #include <QUuid>
 
+#include <kconfig_version.h>
+
 namespace {
+// KConfig::sync() is deprecated since KF 6.33 in favour of syncNow(); keep
+// building against older Frameworks too. kwinrulesrc must be on disk before
+// KWin is told to reconfigure, so the write is synchronous.
+bool syncConfig(KConfig &cfg)
+{
+#if KCONFIG_VERSION >= QT_VERSION_CHECK(6, 33, 0)
+    return cfg.syncNow();
+#else
+    return cfg.sync();
+#endif
+}
 
 const QLatin1String kGeneral("General");
 const QLatin1String kRulesKey("rules");
@@ -136,7 +149,7 @@ bool KWinRuleManager::ensureRule(const RuleSpec &spec)
     }
 
     if (changed)
-        cfg.sync();
+        syncConfig(cfg);
     return changed;
 }
 
@@ -169,7 +182,7 @@ bool KWinRuleManager::cleanupLegacy(const QStringList &descriptions)
         changed = true;
     }
     if (changed)
-        cfg.sync();
+        syncConfig(cfg);
     return changed;
 }
 

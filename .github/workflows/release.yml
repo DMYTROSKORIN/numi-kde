@@ -9,8 +9,11 @@ permissions:
   contents: write
 
 jobs:
+  # Built once on the oldest supported Fedora (Release 1.fc44). Without Qt
+  # private API in its requirements it installs on newer releases too; the
+  # install-test job proves that on each of them before anything is published.
   rpm:
-    name: Build RPM (Fedora)
+    name: Build RPM (Fedora 44)
     runs-on: ubuntu-latest
     container:
       image: fedora:44
@@ -24,7 +27,7 @@ jobs:
             kf6-kwindowsystem-devel kf6-kglobalaccel-devel \
             kf6-kconfig-devel kf6-kdbusaddons-devel kf6-knotifications-devel \
             libqalculate-devel \
-            rpm-build dbus-daemon glibc-langpack-en glibc-langpack-de glibc-langpack-es glibc-langpack-ru
+            rpm-build cpio binutils dbus-daemon glibc-langpack-en glibc-langpack-de glibc-langpack-es glibc-langpack-ru
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -95,9 +98,41 @@ jobs:
           name: rpm
           path: build/release/*.rpm
 
+  install-test:
+    name: Install and probe (Fedora ${{ matrix.fedora }})
+    needs: [rpm]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        fedora: ['44', '45']
+    container:
+      image: fedora:${{ matrix.fedora }}
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download RPM
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: rpm
+          path: dist/
+
+      # Same checks the update helper does on the user's machine, then a real
+      # dnf install: fails if a requirement is not satisfiable on this Fedora.
+      - name: Verify signature and install
+        run: |
+          rpmkeys --import packaging/RPM-GPG-KEY-numi-kde
+          rpmkeys --checksig dist/*.rpm | tee /tmp/checksig
+          grep -q 'signatures OK' /tmp/checksig
+          ! rpm -qpR dist/*.rpm | grep PRIVATE_API
+          dnf install -y --allowerasing glibc-langpack-en ./dist/*.rpm
+          numi-kde --version
+          numi-kde --probe
+
   release:
     name: Publish Release
-    needs: [rpm]
+    needs: [rpm, install-test]
     runs-on: ubuntu-latest
 
     steps:
