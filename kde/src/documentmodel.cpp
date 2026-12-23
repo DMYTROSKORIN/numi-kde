@@ -31,9 +31,10 @@ const QLatin1String kSettingsRuleDescription("Numi-KDE settings window (managed 
 const QLatin1String kLegacyRuleDescription("Numi-KDE keep above (managed)");
 const QLatin1String kMainWindowTitle("Numi-KDE");
 const QLatin1String kSettingsWindowTitle("Numi-KDE Settings");
-// Debounce between a keypress and the evaluation it triggers. It grows with the
-// time the last evaluation took (a slow document is not recomputed on every
-// keypress while the user is still typing), within these bounds.
+// Delay between a keypress and the evaluation it triggers; keypresses inside
+// the delay join that evaluation. It grows with the time the last evaluation
+// took (a slow document is not recomputed on every keypress while the user is
+// still typing), within these bounds.
 constexpr int kMinDebounceMs = 50;
 constexpr int kMaxDebounceMs = 300;
 }
@@ -106,7 +107,10 @@ void DocumentModel::setSource(const QString &source)
     if (m_source == source) return;
     m_source = source;
     emit sourceChanged();
-    m_debounceTimer->start();
+    // Not restarted by every keypress: with a long interval, continuous typing
+    // would otherwise postpone the evaluation until the user pauses.
+    if (!m_debounceTimer->isActive())
+        m_debounceTimer->start();
 }
 
 int DocumentModel::errorCount() const { return m_errorCount; }
