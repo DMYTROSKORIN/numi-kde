@@ -908,6 +908,25 @@ static void runSuite(QalcBridge &bridge) {
               "EUR 100/ | EUR 200/EUR | USD 10/USD | EUR 15/EUR");
     }
     {
+        // Text labels (owner, 23.12.2026: "as in Numi"): unknown words before the
+        // first number are a label; inside an expression they stay an error.
+        auto doc = bridge.evaluateDocument(
+            "rent 500\nRent: 500\nfood 300 EUR\ncar insurance 120\n5 rent 3\n500 rent\nkm 5\nprice = 4\nprice 2");
+        const bool ok = doc.size() == 9
+            && doc[0].ok && doc[0].hasNumericValue && doc[0].numericValue == 500.0
+            && doc[1].ok && doc[1].numericValue == 500.0
+            && doc[2].ok && doc[2].result == "EUR 300" && doc[2].totalKey == "EUR"
+            && doc[3].ok && doc[3].numericValue == 120.0
+            && !doc[4].ok && doc[4].error == "Unknown word: \"rent\""
+            && !doc[5].ok && doc[5].error == "Unknown word: \"rent\""
+            && doc[6].result == "5 km" && doc[6].totalKey == "km"
+            && doc[8].result == "8";
+        QStringList got;
+        for (const auto &r : doc) got << (r.ok ? r.result + "/" + r.totalKey : r.error);
+        check("text labels before a number are skipped, unknown words inside are errors", ok, got.join(" | "),
+              "500 | 500 | EUR 300/EUR | 120 | Unknown word x2 | 5 km/km | 4 | 8");
+    }
+    {
         // Audit #5: the value behind a rounded currency result is exact.
         auto r = eval("10 EUR / 3");
         check("currency result value is not read back from the rounded text (#5)",
@@ -1309,6 +1328,17 @@ static void runDocumentModelSuite() {
                && model.total() == 600.0;
         check("DocumentModel total = 600", ok,
               QString::number(model.total()), "600");
+    }
+    {
+        // Text labels (Numi): words before the number name the line, the amount counts.
+        setAndWait("rent 500\nRent: 300\ncar insurance 120\n5 rent 3");
+        bool ok = model.rowCount() == 4
+               && model.resultCount() == 3
+               && model.errorCount() == 1
+               && model.hasTotal()
+               && model.total() == 920.0;
+        check("DocumentModel total counts labelled lines", ok,
+              QString::number(model.total()), "920");
     }
     {
         setAndWait("1 km to m\n2 km to m");

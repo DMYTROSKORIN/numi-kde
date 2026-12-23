@@ -145,6 +145,7 @@ sudo dnf install -y kde/build-release/numi-kde-*.rpm
 | **Date math** | `today/now/tomorrow/yesterday ± N days/weeks/months/years` · `01.01.2000 + 25 years` · `15.05.26 + 2 weeks` · spans like `today - 01.01.2000` |
 | **Time arithmetic** | `time + 60 min` · `2 hours + 30 minutes` · `90 minutes to hours` |
 | **Percentages** | `20% of 500` · `500 + 10%` · `500 - 10%` |
+| **Text labels** | Words before the number name the line and are skipped: `rent 500`, `Rent: 500`, `car insurance 120`, `food 300 EUR` — the amount counts in the total; an unknown word inside an expression (`5 rent 3`) is an error |
 | **Variables** | `A = 800 - 200` · `B := A * 2` · multi-word names: `Monthly income = 5000` |
 | **Numbers** | Grouped digits, configurable decimals (0–10), half-away-from-zero rounding, scientific notation for very large and very small values, complex results like `sqrt(-1)` → `i` |
 | **Autocomplete** | Tab offers your variables, keywords, units, currencies and functions with descriptions |

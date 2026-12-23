@@ -2765,6 +2765,81 @@ QList<LineResult> QalcBridge::evaluateDocument(const QString &source,
         return {};
     };
 
+    // Text labels, as in Numi: unknown words in front of the first number of a
+    // line ("rent 500", "Rent: 500", "car insurance 120", "food 300 EUR") only
+    // name the line and are dropped before evaluation. A word libqalculate or
+    // this document knows is never a label: a user variable ("price 2"), a unit
+    // ("km 5", also prefixed or a power), a function ("sqrt 16"), a constant, a
+    // keyword. A split into units counts as a unit only when it reads like one
+    // (at most two units and a capital after the first letter, or two letters:
+    // "kWh", "mAh", "Nm"); "gas", "bus", "food" are labels. Unknown words after
+    // the number ("500 rent", "5 rent 3") still are errors. Returns the line
+    // without its label, or the line itself.
+    QHash<QString, bool> labelWordCache;
+    auto stripTextLabel = [&](const QString &text) -> QString {
+        static QRegularExpression labelRx(
+            QStringLiteral(R"(^\s*((?:[\p{L}_][\p{L}\d_]*[ \t]+)*[\p{L}_][\p{L}\d_]*)(?:[ \t]*:[ \t]*|[ \t]+)(?=\d|\.\d|\p{Sc}))"),
+            QRegularExpression::UseUnicodePropertiesOption);
+        if (text.contains(QLatin1Char('=')))
+            return text;
+        const auto m = labelRx.match(text);
+        if (!m.hasMatch())
+            return text;
+        const QString label = m.captured(1);
+        if (substituteVars(label) != label)
+            return text;
+        static const QSet<QString> reserved = {
+            QStringLiteral("to"), QStringLiteral("in"), QStringLiteral("as"), QStringLiteral("of"),
+            QStringLiteral("from"), QStringLiteral("on"), QStringLiteral("off"), QStringLiteral("mod"),
+            QStringLiteral("rem"), QStringLiteral("and"), QStringLiteral("or"), QStringLiteral("xor"),
+            QStringLiteral("not"), QStringLiteral("per"), QStringLiteral("times"), QStringLiteral("plus"),
+            QStringLiteral("minus"), QStringLiteral("divided"), QStringLiteral("multiplied"), QStringLiteral("by"),
+            QStringLiteral("x"), QStringLiteral("is"), QStringLiteral("what"), QStringLiteral("today"),
+            QStringLiteral("now"), QStringLiteral("tomorrow"), QStringLiteral("yesterday"), QStringLiteral("sec"),
+            QStringLiteral("secs"), QStringLiteral("hex"), QStringLiteral("hexadecimal"), QStringLiteral("bin"),
+            QStringLiteral("binary"), QStringLiteral("oct"), QStringLiteral("octal"),
+        };
+        static QRegularExpression wordRx(QStringLiteral(R"([\p{L}_][\p{L}\d_]*)"), QRegularExpression::UseUnicodePropertiesOption);
+        auto it = wordRx.globalMatch(label);
+        while (it.hasNext()) {
+            const QString word = it.next().captured(0);
+            if (reserved.contains(word.toLower()) || isUserVariable(word))
+                return text;
+            const auto cached = labelWordCache.constFind(word);
+            bool isLabelWord = false;
+            if (cached != labelWordCache.constEnd()) {
+                isLabelWord = *cached;
+            } else {
+                const std::string name = word.toStdString();
+                bool known = m_calc->getActiveVariable(name) || m_calc->getActiveFunction(name)
+                             || m_calc->getActiveUnit(name) || hasUsdRateForSymbol(word);
+                if (!known) {
+                    m_calc->clearMessages();
+                    MathStructure parsed;
+                    m_calc->parse(&parsed, name, eo.parse_options);
+                    const bool messages = m_calc->message() != nullptr;
+                    m_calc->clearMessages();
+                    if (!messages) {
+                        if (parsed.isUnit() || (parsed.isPower() && parsed.size() == 2 && parsed[0].isUnit()))
+                            known = true;
+                        else if (parsed.isMultiplication() && parsed.size() == 2
+                                 && parsed[0].isUnit() && parsed[1].isUnit()) {
+                            bool innerCapital = false;
+                            for (qsizetype i = 1; i < word.size(); ++i)
+                                innerCapital = innerCapital || word.at(i).isUpper();
+                            known = innerCapital || word.size() == 2;
+                        }
+                    }
+                }
+                isLabelWord = !known;
+                labelWordCache.insert(word, isLabelWord);
+            }
+            if (!isLabelWord)
+                return text;
+        }
+        return text.mid(m.capturedEnd());
+    };
+
     // libqalculate returns what it could not simplify as a valid-looking result:
     // "5 / 0", "mod(5; 0)", "EUR 300 - 50", "1 m + 1 s". These are errors.
     std::function<QString(const MathStructure &)> unsimplifiedReason = [&](const MathStructure &m) -> QString {
@@ -3059,7 +3134,7 @@ QList<LineResult> QalcBridge::evaluateDocument(const QString &source,
         // lose their group separators and use a decimal point (a decimal comma
         // is accepted, see normaliseNumberSeparators), currency symbols become
         // codes, Numi's word operators and conversion words become libqalculate's.
-        QString line = replaceCurrencySymbols(rawLine);
+        QString line = replaceCurrencySymbols(stripTextLabel(rawLine));
         line = normaliseNumberSeparators(line, decimalComma);
         line = replaceWordOperators(line);
         line = normaliseTemperatureNames(line);

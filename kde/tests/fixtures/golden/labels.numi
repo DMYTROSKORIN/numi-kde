@@ -1,0 +1,38 @@
+# Text labels before a number are skipped; unknown words inside an expression are errors
+rent 500
+Rent: 500
+food 300 EUR
+car insurance 120
+rent 500 + 20
+groceries: 2 * 30
+taxi $15
+coffee €3.50
+5 rent 3
+500 rent
+rent
+rent: 
+5 km
+5 km to m
+km 5
+sqrt 16
+sin 30
+price = 100
+price 2
+price * 2
+monthly rent = 800
+monthly rent
+20% of 50
+discount 20% of 50
+5 in cm
+1 km in m
+december 25
+Mon 5
+аренда 500
+monthly rent 2
+gas 50
+kWh 5
+bar 2
+x 3
+pi 2
+rent 5 m to cm
+rent 100 EUR to USD
