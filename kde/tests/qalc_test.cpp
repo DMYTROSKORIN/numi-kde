@@ -24,6 +24,7 @@
 #include <QMetaClassInfo>
 #include <QApplication>
 #include <QDir>
+#include <QRandomGenerator>
 #include <QFile>
 #include <QJsonObject>
 #include <QDate>
@@ -38,6 +39,9 @@
 #include <QTimer>
 #include <QJsonDocument>
 #include <QQmlContext>
+#include <QQmlComponent>
+#include <QQmlEngine>
+#include <QAbstractListModel>
 #include <QQuickItem>
 #include <cstdio>
 #include <cstdlib>
@@ -72,6 +76,62 @@ public:
 
 private:
     QString m_lastQuery;
+};
+
+// Enough of DocumentModel for Main.qml to load: one result row and the
+// properties/methods the window touches at start-up.
+class MockMainModel : public QAbstractListModel {
+    Q_OBJECT
+    Q_PROPERTY(QString source MEMBER m_source NOTIFY sourceChanged)
+    Q_PROPERTY(int decimalPlaces MEMBER m_decimalPlaces NOTIFY decimalPlacesChanged)
+    Q_PROPERTY(bool hasTotal READ hasTotal CONSTANT)
+    Q_PROPERTY(double total READ total CONSTANT)
+    Q_PROPERTY(QString totalUnit READ totalUnit CONSTANT)
+    Q_PROPERTY(int networkStatus READ networkStatus CONSTANT)
+    Q_PROPERTY(bool isWayland READ isWayland CONSTANT)
+    Q_PROPERTY(QObject *history READ history CONSTANT)
+    Q_PROPERTY(QString currentDocumentId READ currentDocumentId CONSTANT)
+    Q_PROPERTY(QString version READ version CONSTANT)
+public:
+    using QAbstractListModel::QAbstractListModel;
+    int rowCount(const QModelIndex &parent = {}) const override { return parent.isValid() ? 0 : 1; }
+    QVariant data(const QModelIndex &index, int role) const override {
+        if (!index.isValid()) return {};
+        switch (role) {
+        case Qt::UserRole + 1: return QStringLiteral("2 + 2");
+        case Qt::UserRole + 2: return QStringLiteral("4");
+        case Qt::UserRole + 3: return true;
+        case Qt::UserRole + 4: return QString();
+        case Qt::UserRole + 5: return QStringLiteral("2 + 2");
+        default: return {};
+        }
+    }
+    QHash<int, QByteArray> roleNames() const override {
+        return {{Qt::UserRole + 1, "line"}, {Qt::UserRole + 2, "result"}, {Qt::UserRole + 3, "ok"},
+                {Qt::UserRole + 4, "diagnostic"}, {Qt::UserRole + 5, "highlightedHtml"}};
+    }
+    bool hasTotal() const { return false; }
+    double total() const { return 0; }
+    QString totalUnit() const { return {}; }
+    int networkStatus() const { return 0; }
+    bool isWayland() const { return false; }
+    QObject *history() const { return nullptr; }
+    QString currentDocumentId() const { return {}; }
+    QString version() const { return QStringLiteral("test"); }
+    Q_INVOKABLE void setKeepAbove(bool) {}
+    Q_INVOKABLE void saveSession() {}
+    Q_INVOKABLE void newDocument() {}
+    Q_INVOKABLE void copyResult(int) {}
+    Q_INVOKABLE void copyText(const QString &) {}
+    Q_INVOKABLE QString highlightExample(const QString &t) { return t; }
+    Q_INVOKABLE QStringList getCompletions(const QString &) { return {}; }
+signals:
+    void sourceChanged();
+    void decimalPlacesChanged();
+    void documentOpened(const QString &id, const QString &previousId);
+private:
+    QString m_source;
+    int m_decimalPlaces = 3;
 };
 
 void runHistorySuite();   // tests/history_test.cpp
@@ -1557,7 +1617,7 @@ static void runEditorSuite() {
     MockDocumentModel mock;
 
     QQuickView view;
-    view.rootContext()->setContextProperty("documentModel", &mock);
+    view.setInitialProperties({{QStringLiteral("documentModel"), QVariant::fromValue(static_cast<QObject *>(&mock))}});
     view.setSource(QUrl::fromLocalFile(QStringLiteral(NUMI_KDE_QML_DIR "/EditorPane.qml")));
     view.setResizeMode(QQuickView::SizeRootObjectToView);
     view.resize(600, 400);
@@ -1728,6 +1788,63 @@ static void runEditorSuite() {
         check("Esc key does not crash the editor",
               view.rootObject() != nullptr, "ok", "ok");
     }
+}
+
+// ── Main window: objects passed without context properties, accessible controls ──
+// (audit 2026-12-23 kde-compat #9, #10). Loads the real Main.qml with
+// setInitialProperties, as main.cpp does, and checks that every glyph button
+// (– □ × ⚙ ?), the editor and the result rows carry an Accessible.name.
+static QString accessibleName(QObject *item);
+
+static void runMainWindowSuite() {
+    MockMainModel model;
+    QQmlEngine engine;
+    QQmlComponent component(&engine, QUrl::fromLocalFile(QStringLiteral(NUMI_KDE_QML_DIR "/Main.qml")));
+    const QVariant none = QVariant::fromValue(static_cast<QObject *>(nullptr));
+    std::unique_ptr<QObject> window(component.createWithInitialProperties(
+        {{QStringLiteral("documentModel"), QVariant::fromValue(static_cast<QObject *>(&model))},
+         {QStringLiteral("shortcutManager"), none},
+         {QStringLiteral("updateChecker"), none}}));
+    if (!window) {
+        const QString errors = component.errorString();
+        if (errors.contains(QStringLiteral("kquickcontrols"))) {
+            std::printf("  SKIP  main window: org.kde.kquickcontrols is not installed\n");
+            return;
+        }
+        check("main window: Main.qml loads with initial properties (no context properties)", false, errors, "created");
+        return;
+    }
+    check("main window: Main.qml loads with initial properties (no context properties)", true, "created", "created");
+    QTest::qWait(100);
+
+    QObject *content = window.get();
+    QStringList missing;
+    int named = 0;
+    for (const char *id : {"minimizeButton", "maximizeButton", "closeButton", "settingsButton", "helpButton"}) {
+        QQuickItem *button = content->findChild<QQuickItem *>(QLatin1String(id));
+        const QString name = button ? accessibleName(button) : QString();
+        const QString tip = button ? button->property("text").toString() : QString();
+        if (!button || name.trimmed().isEmpty() || name == tip) missing << QLatin1String(id);
+        else ++named;
+    }
+    check("main window: glyph buttons have a spoken Accessible.name, not the glyph",
+          named == 5 && missing.isEmpty(), "missing: " + missing.join(", "), "missing: ");
+
+    bool editorNamed = false;
+    bool resultNamed = false;
+    // View delegates have only a visual parent, so walk the item tree.
+    QList<QQuickItem *> pending;
+    if (auto *quickWindow = qobject_cast<QQuickWindow *>(window.get())) pending << quickWindow->contentItem();
+    while (!pending.isEmpty()) {
+        QQuickItem *item = pending.takeLast();
+        pending << item->childItems();
+        const QString name = accessibleName(item);
+        if (item->inherits("QQuickTextEdit") && !name.isEmpty()) editorNamed = true;
+        if (name == QStringLiteral("4")) resultNamed = true;
+    }
+    check("main window: the editor and the result rows have accessible names",
+          editorNamed && resultNamed,
+          QStringLiteral("editor=%1 result=%2").arg(editorNamed).arg(resultNamed), "editor=1 result=1");
 }
 
 // ── Autocomplete of units/currencies/functions + error texts ─────────────────
@@ -2044,9 +2161,10 @@ static QString accessibleName(QObject *item)
 
 static void runSettingsAccessibilitySuite() {
     QQuickView view;
-    view.rootContext()->setContextProperty("documentModel", nullptr);
-    view.rootContext()->setContextProperty("shortcutManager", nullptr);
-    view.rootContext()->setContextProperty("updateChecker", nullptr);
+    const QVariant none = QVariant::fromValue(static_cast<QObject *>(nullptr));
+    view.setInitialProperties({{QStringLiteral("documentModel"), none},
+                               {QStringLiteral("shortcutManager"), none},
+                               {QStringLiteral("updateChecker"), none}});
     view.setSource(QUrl::fromLocalFile(QStringLiteral(NUMI_KDE_QML_DIR "/SettingsPane.qml")));
     if (view.status() != QQuickView::Ready || !view.rootObject()) {
         QString errors;
@@ -2701,6 +2819,76 @@ static void runEngineProcessSuite() {
         check("engine: no sync replies are retained after the burst (cancel/configure acks dropped)",
               engine.pendingSyncReplies() == 0, QString::number(engine.pendingSyncReplies()), "0");
     }
+    {
+        // Found by the differential fuzz (audit follow-up): in 0.1.91 the document
+        // "x = h + 1" followed by one that sums over x crashed the engine with
+        // SIGSEGV (the assignment replaced libqalculate's global x). Replays the
+        // minimised sequence, then a seeded random edit sequence over the golden
+        // documents; the engine must never restart.
+        const int restartsBefore = engine.restartCount();
+        quint64 gen = 400;
+        evaluateAndWait(engine, ++gen, QStringLiteral("x = h + 1"), 10000, &ok);
+        const QList<LineResult> r = evaluateAndWait(engine, ++gen, QStringLiteral("y = 4\nsum(x * y, 1, 3, x)"), 10000, &ok);
+        const QString got = ok && r.size() == 2 ? (r.at(1).ok ? r.at(1).result : r.at(1).error) : QStringLiteral("timeout");
+        check("engine: fuzz case x = h + 1, then sum over x in the next document", got == "24", got, "24");
+
+        QStringList pool;
+        QList<QStringList> docs;
+        const QDir goldenDir(QStringLiteral(NUMI_KDE_TEST_FIXTURES "/golden"));
+        for (const QString &name : goldenDir.entryList({QStringLiteral("*.numi")}, QDir::Files, QDir::Name)) {
+            QFile f(goldenDir.filePath(name));
+            if (!f.open(QIODevice::ReadOnly | QIODevice::Text))
+                continue;
+            const QStringList lines = QString::fromUtf8(f.readAll()).split(QLatin1Char('\n'));
+            docs.append(lines);
+            for (const QString &l : lines)
+                if (!l.isEmpty() && !l.startsWith(QLatin1String("# decimals")))
+                    pool.append(l);
+        }
+        QRandomGenerator rng(20261223);
+        int evaluations = 0;
+        int answered = 0;
+        for (QStringList doc : std::as_const(docs)) {
+            for (int step = 0; step < 6; ++step) {
+                const double roll = rng.generateDouble();
+                const int k = rng.bounded(doc.size() + 1);
+                if (roll < 0.35)
+                    doc.insert(k, pool.at(rng.bounded(pool.size())));
+                else if (roll < 0.6 && !doc.isEmpty())
+                    doc.removeAt(qMin(k, doc.size() - 1));
+                else if (roll < 0.8 && !doc.isEmpty())
+                    doc[qMin(k, doc.size() - 1)] += QStringList{"1", " ", "0", "+1"}.at(rng.bounded(4));
+                else
+                    doc.append(pool.at(rng.bounded(pool.size())));
+                bool answeredOk = false;
+                evaluateAndWait(engine, ++gen, doc.join(QLatin1Char('\n')), 20000, &answeredOk);
+                ++evaluations;
+                answered += answeredOk ? 1 : 0;
+            }
+        }
+        check("engine: seeded random edits over the golden documents are all answered", answered == evaluations,
+              QStringLiteral("%1 of %2").arg(answered).arg(evaluations), "all");
+        check("engine: no engine restart during the random edits", engine.restartCount() == restartsBefore,
+              QString::number(engine.restartCount() - restartsBefore), "0");
+    }
+    {
+        // MathStructure::expand() ran after calculate(), outside libqalculate's
+        // time control: this line spent minutes there and only the 6 s watchdog
+        // stopped it (engine killed, line poisoned). It now stays below the watchdog.
+        engine.setWatchdogMs(6000);   // the production watchdog
+        const int restartsBefore = engine.restartCount();
+        QElapsedTimer t;
+        t.start();
+        const QList<LineResult> r = evaluateAndWait(engine, 500, QStringLiteral("(x+y)^60 / (x-y)^60 + 1\n2 + 2"), 20000, &ok);
+        const qint64 elapsed = t.elapsed();
+        check("engine: a slow expand() obeys the per-line time limit", ok && elapsed < 5500,
+              ok ? QStringLiteral("%1 ms").arg(elapsed) : QStringLiteral("timeout"), "< 5500 ms");
+        check("engine: the line after a slow expand() is calculated", ok && r.size() == 2 && r.at(1).result == "4",
+              ok && r.size() == 2 ? r.at(1).result : QStringLiteral("no result"), "4");
+        check("engine: no restart for a slow expand()", engine.restartCount() == restartsBefore,
+              QString::number(engine.restartCount() - restartsBefore), "0");
+        engine.setWatchdogMs(1500);
+    }
 }
 
 int main(int argc, char *argv[]) {
@@ -2771,6 +2959,7 @@ int main(int argc, char *argv[]) {
     } else if (suite == QStringLiteral("editor")) {
         std::printf("=== numi-kde Editor Key Handler Test Suite ===\n\n");
         runEditorSuite();
+        runMainWindowSuite();
     } else if (suite == QStringLiteral("kwinrules")) {
         std::printf("=== numi-kde KWin Rules Test Suite ===\n\n");
         runKWinRulesSuite();

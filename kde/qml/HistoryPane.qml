@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls as Controls
 import QtQuick.Layouts
@@ -10,7 +12,9 @@ FocusScope {
 
     signal documentOpened()
 
-    readonly property var history: (typeof documentModel !== "undefined" && documentModel) ? documentModel.history : null
+    // DocumentModel (or the test's mock host), passed explicitly by Main.qml.
+    required property var documentModel
+    readonly property var history: documentModel ? documentModel.history : null
     readonly property alias searchField: search
     readonly property alias listView: historyList
     readonly property alias notice: paneNotice
@@ -25,7 +29,7 @@ FocusScope {
         if (!history) return
         search.text = ""
         history.refreshDates()
-        const row = history.rowOf(documentModel.currentDocumentId)
+        const row = history.rowOf(root.documentModel.currentDocumentId)
         historyList.currentIndex = historyList.count > 0 ? Math.max(0, row) : -1
         historyList.positionViewAtIndex(Math.max(0, historyList.currentIndex), ListView.Contain)
         search.forceActiveFocus()
@@ -34,7 +38,7 @@ FocusScope {
     function openRow(row) {
         if (!history) return
         const id = history.idAt(row)
-        if (id !== "" && documentModel.openDocument(id))
+        if (id !== "" && root.documentModel.openDocument(id))
             root.documentOpened()
     }
 
@@ -59,7 +63,7 @@ FocusScope {
     }
 
     function clearUnpinned() {
-        const n = documentModel.clearHistory()
+        const n = root.documentModel.clearHistory()
         if (n > 0)
             paneNotice.show(n === 1 ? qsTr("Deleted 1 document") : qsTr("Deleted %1 documents").arg(n),
                             qsTr("Undo"), () => history.undoRemoval())
@@ -219,7 +223,9 @@ FocusScope {
                         Rectangle {
                             // Marks the document that is open in the editor.
                             visible: entry.isCurrent
-                            width: 6; height: 6; radius: 3
+                            Layout.preferredWidth: 6
+                            Layout.preferredHeight: 6
+                            radius: 3
                             color: root.pal("numiBlue", "#6fc4e8")
                             Layout.alignment: Qt.AlignVCenter
                         }

@@ -1242,6 +1242,25 @@ static void calculateWithTimeout(Calculator *calc, MathStructure *result, const 
     *result = calc->calculate(expression, eo);
 }
 
+// Runs a MathStructure operation (expand, eval) under libqalculate's time
+// control. These run after calculate() has returned, outside its control, and
+// some results take minutes to simplify ("(x+y)^60 / (x-y)^60 + 1" spent them
+// in MathStructure::expand), so only the GUI watchdog stopped the line, after
+// 6 s and with an engine restart. Returns false when the time ran out; the
+// structure is then incomplete and must not be shown.
+template <typename Operation>
+static bool runWithTimeout(Calculator *calc, int msecs, Operation &&operation)
+{
+    struct ControlGuard {
+        Calculator *calc;
+        ~ControlGuard() { calc->stopControl(); }
+    };
+    calc->startControl(msecs);
+    ControlGuard guard{calc};
+    operation();
+    return !calc->aborted();
+}
+
 static bool hasCalculationError(Calculator *calc)
 {
     return !takeCalculationError(calc).isEmpty();
@@ -2263,7 +2282,8 @@ QList<LineResult> QalcBridge::evaluateDocument(const QString &source,
             return converted;
         auto amountIn = [&](MathStructure quantity, Number *amount) {
             quantity.divide(one);
-            quantity.eval(eo);
+            if (!runWithTimeout(m_calc, kHelperTimeoutMs, [&] { quantity.eval(eo); }))
+                return false;
             if (!quantity.isNumber() || quantity.number().hasImaginaryPart())
                 return false;
             *amount = quantity.number();
@@ -2774,8 +2794,7 @@ QList<LineResult> QalcBridge::evaluateDocument(const QString &source,
                 if (firstHasUnit) {
                     MathStructure ratio(m[i]);
                     ratio.divide(m[0]);
-                    ratio.eval(eo);
-                    if (!ratio.isNumber())
+                    if (!runWithTimeout(m_calc, kHelperTimeoutMs, [&] { ratio.eval(eo); }) || !ratio.isNumber())
                         return QStringLiteral("Incompatible units");
                 }
             }
@@ -2922,8 +2941,7 @@ QList<LineResult> QalcBridge::evaluateDocument(const QString &source,
             if (!m_calc->aborted() && !hasCalculationError(m_calc)) {
                 MathStructure amount(structure);
                 amount.divide(one);
-                amount.eval(eo);
-                if (amount.isNumber() && !amount.number().hasImaginaryPart() && std::isfinite(amount.number().floatValue())) {
+                if (runWithTimeout(m_calc, kHelperTimeoutMs, [&] { amount.eval(eo); }) && amount.isNumber() && !amount.number().hasImaginaryPart() && std::isfinite(amount.number().floatValue())) {
                     *value = amount.number().floatValue();
                     return true;
                 }
@@ -3474,8 +3492,11 @@ QList<LineResult> QalcBridge::evaluateDocument(const QString &source,
                         res.ok = true;
                     }
                 } else {
+                    // Expanding is cosmetic: when it runs out of time the result is
+                    // shown as calculate() left it.
                     MathStructure resVal = result;
-                    resVal.expand(eo);
+                    if (!runWithTimeout(m_calc, kHelperTimeoutMs, [&] { resVal.expand(eo); }))
+                        resVal = result;
                     QString out = tidyLibraryOutput(QString::fromStdString(m_calc->print(resVal, 2000, po_display)));
                     // Strip surrounding quotes (dates, strings)
                     if (out.startsWith('"') && out.endsWith('"'))

@@ -16,7 +16,7 @@ It describes architecture, conventions, and workflow. Read it fully before makin
   dbus-run-session -- ctest --test-dir kde/build --output-on-failure --timeout 300
   ```
   Suites: `qalc`, `documentmodel`, `editor`, `kwinrules` (+ window memory), `kwinscript` (+ D-Bus contract),
-  `integration` (global shortcut policy, settings accessibility), `golden`, `golden-de_DE`/`golden-es_ES`/`golden-ru_RU`
+  `integration` (global shortcut policy, settings accessibility), `qmllint` (0 warnings), `golden`, `golden-de_DE`/`golden-es_ES`/`golden-ru_RU`
   (`numi-kde-tests locale <xx_YY>.UTF-8`, documents in `kde/tests/fixtures/golden-locale/<xx_YY>/`, skipped when the
   locale is not installed), `stress`, `engine`, `history`, and the shell tests `kde/tests/shell/test-install-helper.sh`,
   `test-check-semgrep.sh`, `test-uninstall-purge.sh`.
@@ -26,6 +26,17 @@ It describes architecture, conventions, and workflow. Read it fully before makin
 - **libqalculate never runs in the GUI process and never on two threads** — see Engine Process below
 - **Icons**: the original PNG logo only (hicolor sizes pre-rendered); no SVG or symbolic redesigns — owner's decision
 - **No artifacts / documents outside the repo** unless the owner asks; reports go to the terminal
+
+---
+
+## Declined by the owner (2026-12-23)
+
+These were proposed and declined. Do not implement them, do not propose them again, and do not list them as
+deferred or planned work:
+
+- **Following the system colour scheme.** The window stays dark (Numi palette) whatever the Plasma colour scheme is.
+  Only the tray icon picks its light or dark variant from the scheme.
+- **Opening the last document at start-up.** The editor starts empty; earlier documents are opened from History.
 
 ---
 
@@ -100,7 +111,7 @@ DocumentModel → EngineClient ── JSON lines ──▶ EngineServer → one-
   respawn with backoff 150 ms…5 s; sync completions/highlight capped at 400 ms; engine found via `$NUMI_KDE_ENGINE`,
   next to the binary, `<bindir>/../libexec`, compile-time libexec, `/usr/libexec`.
 - **Engine**: per-line libqalculate timeout 3 s (synchronous `calculateWithTimeout`, never the timed `calculate` overload
-  that spins a second thread); per-line result cache in `evaluateDocument`; progress events at most every 250 ms;
+  that spins a second thread; `expand()`/`eval()` after it go through `runWithTimeout`); per-line result cache in `evaluateDocument`; progress events at most every 250 ms;
   exits with `_Exit(0)` on stdin EOF (never destroys the Calculator).
 - Protocol reference: `kde/src/engineprotocol.h`. `_crash` op exists for tests only.
 
@@ -132,6 +143,12 @@ DocumentModel → EngineClient ── JSON lines ──▶ EngineServer → one-
 | `ResultsPane.qml` | Result column synced to the editor Flickable; click copies; tooltip with the error explanation |
 | `SettingsWindow.qml` / `SettingsPane.qml` | Native settings window: always on top, autostart, separator, Esc hides, auto-install updates, font/result width/decimals, default currency, `KeySequenceItem` hotkey, version link |
 | `HistoryPane.qml` / `HistoryNotice.qml` | History drawer (search, sections, pin/delete, keyboard, empty state, confirm + undo) and the inline "Undo"/"Go back" message |
+
+No context properties: `main.cpp` hands `documentModel`, `shortcutManager`, `updateChecker` to `Main.qml` via
+`engine.setInitialProperties`; components receive them (and `appWindow` instead of `Window.window.*`) as
+`required property var`, delegates declare their roles as required properties (`pragma ComponentBehavior: Bound`).
+QML tests inject mocks with `QQuickView::setInitialProperties`. `qmllint` stays at 0 warnings (ctest `qmllint`);
+every control needs an `Accessible.name`, glyph buttons a tooltip too.
 
 ### Calculation Flow
 
@@ -187,7 +204,7 @@ migrated once). `DocumentModel` tracks the open document's id:
 - `openDocument(id)` saves the open document first and emits `documentOpened(id, previousId)` (Go back);
   `newDocument()` (`Ctrl+N`) saves and starts an empty, unsaved document;
 - limit 100 unpinned (pinned and the open document are never evicted or cleared); delete/clear are undoable
-  (`HistoryModel::undoRemoval`). Restoring the last document at start-up is deferred by the owner.
+  (`HistoryModel::undoRemoval`). The editor starts empty (see *Declined by the owner*).
 
 ### KDE Integration
 
@@ -291,7 +308,8 @@ Runs **after** the PR is merged into `main`.
 | `golden` | whole documents line-by-line vs `.expected` (rounding, scientific, complex, dates, unicode vars, units, time, totals, sum/product, edge cases, `math-audit.numi`) | `tests/fixtures/golden/` |
 | `golden-<locale>` | number input/output under `de_DE`, `es_ES`, `ru_RU` (decimal comma, groups, function arguments) | `tests/fixtures/golden-locale/` |
 | `documentmodel` | model roles, totals, history, autostart + migration — through the real engine process | `tests/qalc_test.cpp` |
-| `editor` | QML key handlers (Tab completion, Esc) in a QQuickView with a mock model | `tests/qalc_test.cpp` |
+| `editor` | QML key handlers (Tab completion, Esc) in a QQuickView with a mock model; `Main.qml` loaded with initial properties, accessible names of the window buttons, editor and results | `tests/qalc_test.cpp` |
+| `qmllint` | `qmllint --max-warnings 0` over `kde/qml/*.qml` (skipped when qmllint is not installed) | `kde/CMakeLists.txt` |
 | `kwinrules` | KConfig rule writing in KWin 6 format, legacy cleanup; `WindowMemory` storage | `tests/qalc_test.cpp` |
 | `kwinscript` | KWin script in QJSEngine with mocked `workspace`/`callDBus`; D-Bus service/path/interface contract incl. live round trip (needs a session bus) | `tests/qalc_test.cpp` |
 | `stress` | in-process QalcBridge: cancel skips remaining lines; snapshot completions + cancel hammered while evaluating; run under TSAN in CI. Leaks its engine and exits via `_Exit` on purpose | `tests/qalc_test.cpp` |

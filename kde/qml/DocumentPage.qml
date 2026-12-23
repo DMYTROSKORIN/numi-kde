@@ -1,9 +1,17 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls as Controls
 import QtQuick.Layouts
 
 Item {
     id: page
+
+    // DocumentModel and the main window (palette, font size, result width),
+    // passed explicitly by Main.qml.
+    required property var documentModel
+    required property var appWindow
+    signal settingsRequested()
 
     property string sourceText: ""
     property bool showResultsSeparator: true
@@ -16,7 +24,7 @@ Item {
     readonly property int separatorWidth: showResultsSeparator ? 8 : 0
     readonly property int measuredResultWidth: Math.ceil(Math.max(resultMetrics.implicitWidth, totalMeasure.implicitWidth) + 10)
     readonly property int minimumResultWidth: Math.max(baseResultMinimumWidth, measuredResultWidth)
-    readonly property int effectiveResultWidth: Math.max(minimumResultWidth, Math.min(resultMaximumWidth, Window.window ? Window.window.resultWidth : 124))
+    readonly property int effectiveResultWidth: Math.max(minimumResultWidth, Math.min(resultMaximumWidth, appWindow ? appWindow.resultWidth : 124))
 
     Component.onCompleted: documentModel.source = sourceText
 
@@ -28,23 +36,25 @@ Item {
     }
 
     function enforceWindowMinimum() {
-        if (!Window.window) return
+        const win = page.appWindow
+        if (!win) return
         let needed = page.pageHorizontalMargins
                    + page.editorMinimumWidth
                    + page.contentSpacing
                    + page.separatorWidth
                    + page.minimumResultWidth
-        Window.window.minimumWidth = Math.max(420, needed)
-        if (Window.window.width < Window.window.minimumWidth) {
-            Window.window.width = Window.window.minimumWidth
+        win.minimumWidth = Math.max(420, needed)
+        if (win.width < win.minimumWidth) {
+            win.width = win.minimumWidth
         }
     }
 
     function totalLabelText() {
-        if (!documentModel || !documentModel.hasTotal) return ""
-        let places = documentModel.decimalPlaces
-        let amount = documentModel.total.toLocaleString(Qt.locale(), 'f', places)
-        let unit = documentModel.totalUnit
+        const model = page.documentModel
+        if (!model || !model.hasTotal) return ""
+        let places = model.decimalPlaces
+        let amount = model.total.toLocaleString(Qt.locale(), 'f', places)
+        let unit = model.totalUnit
         // Currencies lead like the result rows ("EUR 136"), units follow ("5.3 km").
         if (unit === "") return "Total: " + amount
         if (/^[A-Z]{3,5}$/.test(unit)) return "Total: " + unit + " " + amount
@@ -59,11 +69,13 @@ Item {
         enabled: false
 
         Repeater {
-            model: documentModel
+            model: page.documentModel
             delegate: Text {
+                required property bool ok
+                required property string result
                 text: ok ? result : "Error"
                 font.family: "Menlo, Monaco, Consolas, monospace"
-                font.pixelSize: Window.window ? Window.window.fontSize : 16
+                font.pixelSize: page.appWindow ? page.appWindow.fontSize : 16
             }
         }
 
@@ -71,7 +83,7 @@ Item {
             id: totalMeasure
             text: page.totalLabelText()
             font.family: "Menlo, Monaco, Consolas, monospace"
-            font.pixelSize: Window.window ? Window.window.fontSize - 2 : 14
+            font.pixelSize: page.appWindow ? page.appWindow.fontSize - 2 : 14
         }
     }
 
@@ -79,17 +91,17 @@ Item {
         sequence: "Ctrl+N"
         context: Qt.ApplicationShortcut
         onActivated: {
-            documentModel.newDocument()   // saves the open document first
+            page.documentModel.newDocument()   // saves the open document first
             page.sourceText = ""
         }
     }
 
     Connections {
-        target: documentModel
+        target: page.documentModel
 
         function onSourceChanged() {
-            if (page.sourceText !== documentModel.source) {
-                page.sourceText = documentModel.source
+            if (page.sourceText !== page.documentModel.source) {
+                page.sourceText = page.documentModel.source
             }
         }
     }
@@ -114,25 +126,27 @@ Item {
                 Layout.fillHeight: true
                 Layout.preferredWidth: 258
                 Layout.minimumWidth: page.editorMinimumWidth
-                paletteWindow: Window.window.numiWindow
-                textColor: Window.window.numiText
-                accentYellow: Window.window.numiYellow
-                accentBlue: Window.window.numiBlue
-                mutedColor: Window.window.numiMuted
-                highlightModel: documentModel
+                documentModel: page.documentModel
+                appWindow: page.appWindow
+                paletteWindow: page.appWindow.numiWindow
+                textColor: page.appWindow.numiText
+                accentYellow: page.appWindow.numiYellow
+                accentBlue: page.appWindow.numiBlue
+                mutedColor: page.appWindow.numiMuted
+                highlightModel: page.documentModel
                 placeholderText: ""
-                monoSize: Window.window ? Window.window.fontSize : 16
+                monoSize: page.appWindow ? page.appWindow.fontSize : 16
                 text: page.sourceText
                 onTextChanged: {
                     page.sourceText = text
-                    documentModel.source = text
+                    page.documentModel.source = text
                 }
 
                 Rectangle {
                     anchors.fill: parent
                     z: 30
                     visible: page._showHelp
-                    color: Window.window ? Window.window.numiWindow : "#22242a"
+                    color: page.appWindow ? page.appWindow.numiWindow : "#22242a"
 
                     Controls.ScrollView {
                         anchors.fill: parent
@@ -161,13 +175,15 @@ Item {
                                 ]
 
                                 delegate: Row {
+                                    id: helpRow
+                                    required property var modelData
                                     width: parent.width
                                     spacing: 12
 
                                     Text {
                                         width: Math.max(80, editor.monoSize * 5.5)
-                                        text: modelData.label
-                                        color: Window.window ? Window.window.numiBlue : "#6fc4e8"
+                                        text: helpRow.modelData.label
+                                        color: page.appWindow ? page.appWindow.numiBlue : "#6fc4e8"
                                         font.family: editor.monoFont
                                         font.pixelSize: editor.monoSize - 1
                                         font.weight: Font.DemiBold
@@ -175,9 +191,10 @@ Item {
 
                                     Text {
                                         width: parent.width - x
-                                        text: documentModel ? documentModel.highlightExample(modelData.text) : modelData.text
+                                        text: page.documentModel ? page.documentModel.highlightExample(helpRow.modelData.text)
+                                                                 : helpRow.modelData.text
                                         textFormat: Text.RichText
-                                        color: Window.window ? Window.window.numiText : "#f0f0f3"
+                                        color: page.appWindow ? page.appWindow.numiText : "#f0f0f3"
                                         wrapMode: Text.WordWrap
                                         lineHeight: 1.1
                                         font.family: editor.monoFont
@@ -202,7 +219,7 @@ Item {
                     anchors.verticalCenter: parent.verticalCenter
                     width: 1
                     height: parent.height - 24
-                    color: splitterMouse.pressed ? Window.window.numiBlue : (splitterMouse.containsMouse ? "#343742" : "#2a2c34")
+                    color: splitterMouse.pressed ? page.appWindow.numiBlue : (splitterMouse.containsMouse ? "#343742" : "#2a2c34")
                     opacity: 1.0
                     antialiasing: false
                 }
@@ -228,8 +245,8 @@ Item {
                             let newWidth = Math.max(page.minimumResultWidth,
                                                     Math.min(page.resultMaximumWidth,
                                                              Math.round(startWidth - delta)))
-                            if (Window.window.resultWidth !== newWidth) {
-                                Window.window.resultWidth = newWidth
+                            if (page.appWindow.resultWidth !== newWidth) {
+                                page.appWindow.resultWidth = newWidth
                             }
                         }
                     }
@@ -243,13 +260,13 @@ Item {
                 Layout.minimumWidth: page.minimumResultWidth
                 Layout.maximumWidth: Math.max(page.minimumResultWidth, page.resultMaximumWidth)
                 Layout.fillHeight: true
-                resultColor: Window.window.numiGreen
-                mutedColor: Window.window.numiMuted
+                resultColor: page.appWindow.numiGreen
+                mutedColor: page.appWindow.numiMuted
                 lineH: editor.lineH
-                monoSize: Window.window ? Window.window.fontSize : 16
-                lines: documentModel
+                monoSize: page.appWindow ? page.appWindow.fontSize : 16
+                lines: page.documentModel
                 syncFlickable: editor.flickable
-                onCopyRequested: (row) => documentModel.copyResult(row)
+                onCopyRequested: (row) => page.documentModel.copyResult(row)
             }
         }
 
@@ -257,7 +274,7 @@ Item {
         Item {
             Layout.fillWidth: true
             Layout.preferredHeight: 26
-            visible: documentModel && documentModel.hasTotal
+            visible: page.documentModel ? page.documentModel.hasTotal : false
 
             Rectangle {
                 anchors.top: parent.top
@@ -273,25 +290,32 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 width: resultsPane.width
                 text: page.totalLabelText()
-                color: totalMouse.containsMouse ? (Window.window ? Window.window.numiYellow : "#ffd35a")
-                                                : (Window.window ? Window.window.numiMuted : "#6b6d76")
+                color: totalMouse.containsMouse ? (page.appWindow ? page.appWindow.numiYellow : "#ffd35a")
+                                                : (page.appWindow ? page.appWindow.numiMuted : "#6b6d76")
                 font.family: "Menlo, Monaco, Consolas, monospace"
-                font.pixelSize: Window.window ? Window.window.fontSize - 2 : 14
+                font.pixelSize: page.appWindow ? page.appWindow.fontSize - 2 : 14
                 horizontalAlignment: Text.AlignRight
                 elide: Text.ElideRight
+
+                Accessible.role: Accessible.Button
+                Accessible.name: text
+                Accessible.description: qsTr("Click to copy the total")
+                Accessible.onPressAction: totalText.copyTotal()
+
+                function copyTotal() {
+                    const model = page.documentModel
+                    if (model) {
+                        let places = model.decimalPlaces
+                        model.copyText(model.total.toLocaleString(Qt.locale(), 'f', places))
+                    }
+                }
 
                 MouseArea {
                     id: totalMouse
                     anchors.fill: parent
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: {
-                        if (documentModel) {
-                            let places = documentModel.decimalPlaces
-                            documentModel.copyText(
-                                documentModel.total.toLocaleString(Qt.locale(), 'f', places))
-                        }
-                    }
+                    onClicked: totalText.copyTotal()
                 }
             }
         }
@@ -299,6 +323,7 @@ Item {
 
     Controls.Button {
         id: settingsButton
+        objectName: "settingsButton"
 
         anchors.left: parent.left
         anchors.leftMargin: 10
@@ -309,12 +334,16 @@ Item {
         padding: 0
         text: "⚙"
         hoverEnabled: true
+        Accessible.name: qsTr("Settings")
+        Controls.ToolTip.visible: hovered
+        Controls.ToolTip.delay: 600
+        Controls.ToolTip.text: qsTr("Settings")
 
-        onClicked: { if (settingsDrawer) settingsDrawer.open() }
+        onClicked: page.settingsRequested()
 
         contentItem: Text {
             text: settingsButton.text
-            color: Window.window.numiMuted
+            color: page.appWindow.numiMuted
             opacity: 0.75
             horizontalAlignment: Text.AlignHCenter
             verticalAlignment: Text.AlignVCenter
@@ -323,12 +352,13 @@ Item {
 
         background: Rectangle {
             radius: 5
-            color: settingsButton.down ? Window.window.controlPressed : settingsButton.hovered ? Window.window.controlHover : "transparent"
+            color: settingsButton.down ? page.appWindow.controlPressed : settingsButton.hovered ? page.appWindow.controlHover : "transparent"
         }
     }
 
     Controls.Button {
         id: helpButton
+        objectName: "helpButton"
 
         anchors.left: settingsButton.right
         anchors.leftMargin: 4
@@ -339,13 +369,18 @@ Item {
         padding: 0
         text: "?"
         hoverEnabled: true
+        Accessible.name: qsTr("Help")
+        Accessible.description: page._showHelp ? qsTr("Hide the examples") : qsTr("Show examples of what you can type")
+        Controls.ToolTip.visible: hovered
+        Controls.ToolTip.delay: 600
+        Controls.ToolTip.text: qsTr("Help")
 
         onClicked: page._showHelp = !page._showHelp
 
         contentItem: Text {
             text: helpButton.text
-            color: page._showHelp ? (Window.window ? Window.window.numiBlue : "#6fc4e8")
-                                  : (Window.window ? Window.window.numiMuted : "#6b6d76")
+            color: page._showHelp ? (page.appWindow ? page.appWindow.numiBlue : "#6fc4e8")
+                                  : (page.appWindow ? page.appWindow.numiMuted : "#6b6d76")
             opacity: 0.85
             horizontalAlignment: Text.AlignHCenter
             verticalAlignment: Text.AlignVCenter
@@ -355,7 +390,7 @@ Item {
 
         background: Rectangle {
             radius: 5
-            color: helpButton.down ? Window.window.controlPressed : helpButton.hovered ? Window.window.controlHover : "transparent"
+            color: helpButton.down ? page.appWindow.controlPressed : helpButton.hovered ? page.appWindow.controlHover : "transparent"
         }
     }
 }

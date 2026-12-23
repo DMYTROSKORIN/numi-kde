@@ -8,6 +8,9 @@ Controls.ApplicationWindow {
     flags: Qt.Window
 
     required property var appWindow
+    required property var documentModel
+    required property var shortcutManager
+    required property var updateChecker
 
     // Minimum = content natural size + margins; user can make it larger but not smaller
     minimumWidth:  pane.implicitWidth  + 2 * contentMargin
@@ -42,5 +45,8 @@ Controls.ApplicationWindow {
         anchors.fill: parent
         anchors.margins: settingsWin.contentMargin
         appWindow: settingsWin.appWindow
+        documentModel: settingsWin.documentModel
+        shortcutManager: settingsWin.shortcutManager
+        updateChecker: settingsWin.updateChecker
     }
 }
