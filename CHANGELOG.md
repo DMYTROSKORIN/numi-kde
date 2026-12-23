@@ -4,6 +4,7 @@
 
 ### Fix
 
+- **A line that is slow to simplify no longer restarts the engine.** Some symbolic results (`(x+y)^60 / (x-y)^60 + 1`) spent minutes in libqalculate's expansion after the calculation itself, outside its time limit, so the window killed the engine after 6 s and marked the line as too slow. Expansion and the other post-processing steps now run under the time limit; the line shows its unexpanded result.
 - **The engine no longer crashes after `x = 5`.** Assigning to a name libqalculate defines itself (the unknowns `x`, `y`, `z`, constants such as `e`) replaced its global object, and the next document using `sum`, `integrate`, `solve` or `diff` over `x` crashed the calculation engine; the line was then shown as an error and `x` stayed unknown until a restart. Such a variable now lives under an internal name, as unit-named variables already do: `x = 5` then `sum(x^2, 1, 10, x)` → `385`, `y = 2` then `sum(y^2, 1, 3, y)` → `14`, `e = 3` leaves the constant `e` intact for other documents.
 - **No memory growth while typing.** The engine's acknowledgements of `cancel`/`configure` (and sync replies arriving after their timeout) were kept by the window process forever, about one per keystroke on a long document; they are now dropped, and each superseded document is cancelled once instead of on every keystroke.
 - **Hidden window gives memory back.** On hide the window releases its scene-graph resources and the heap is trimmed a second later.

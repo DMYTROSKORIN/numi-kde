@@ -29,6 +29,17 @@ It describes architecture, conventions, and workflow. Read it fully before makin
 
 ---
 
+## Declined by the owner (2026-12-23)
+
+These were proposed and declined. Do not implement them, do not propose them again, and do not list them as
+deferred or planned work:
+
+- **Following the system colour scheme.** The window stays dark (Numi palette) whatever the Plasma colour scheme is.
+  Only the tray icon picks its light or dark variant from the scheme.
+- **Opening the last document at start-up.** The editor starts empty; earlier documents are opened from History.
+
+---
+
 ## Project Overview
 
 KDE-native document-style calculator for Fedora/KDE Plasma 6 (Wayland and X11).
@@ -100,7 +111,7 @@ DocumentModel → EngineClient ── JSON lines ──▶ EngineServer → one-
   respawn with backoff 150 ms…5 s; sync completions/highlight capped at 400 ms; engine found via `$NUMI_KDE_ENGINE`,
   next to the binary, `<bindir>/../libexec`, compile-time libexec, `/usr/libexec`.
 - **Engine**: per-line libqalculate timeout 3 s (synchronous `calculateWithTimeout`, never the timed `calculate` overload
-  that spins a second thread); per-line result cache in `evaluateDocument`; progress events at most every 250 ms;
+  that spins a second thread; `expand()`/`eval()` after it go through `runWithTimeout`); per-line result cache in `evaluateDocument`; progress events at most every 250 ms;
   exits with `_Exit(0)` on stdin EOF (never destroys the Calculator).
 - Protocol reference: `kde/src/engineprotocol.h`. `_crash` op exists for tests only.
 
@@ -187,7 +198,7 @@ migrated once). `DocumentModel` tracks the open document's id:
 - `openDocument(id)` saves the open document first and emits `documentOpened(id, previousId)` (Go back);
   `newDocument()` (`Ctrl+N`) saves and starts an empty, unsaved document;
 - limit 100 unpinned (pinned and the open document are never evicted or cleared); delete/clear are undoable
-  (`HistoryModel::undoRemoval`). Restoring the last document at start-up is deferred by the owner.
+  (`HistoryModel::undoRemoval`). The editor starts empty (see *Declined by the owner*).
 
 ### KDE Integration
 

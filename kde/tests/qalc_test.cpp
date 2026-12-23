@@ -24,6 +24,7 @@
 #include <QMetaClassInfo>
 #include <QApplication>
 #include <QDir>
+#include <QRandomGenerator>
 #include <QFile>
 #include <QJsonObject>
 #include <QDate>
@@ -2700,6 +2701,76 @@ static void runEngineProcessSuite() {
             QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
         check("engine: no sync replies are retained after the burst (cancel/configure acks dropped)",
               engine.pendingSyncReplies() == 0, QString::number(engine.pendingSyncReplies()), "0");
+    }
+    {
+        // Found by the differential fuzz (audit follow-up): in 0.1.91 the document
+        // "x = h + 1" followed by one that sums over x crashed the engine with
+        // SIGSEGV (the assignment replaced libqalculate's global x). Replays the
+        // minimised sequence, then a seeded random edit sequence over the golden
+        // documents; the engine must never restart.
+        const int restartsBefore = engine.restartCount();
+        quint64 gen = 400;
+        evaluateAndWait(engine, ++gen, QStringLiteral("x = h + 1"), 10000, &ok);
+        const QList<LineResult> r = evaluateAndWait(engine, ++gen, QStringLiteral("y = 4\nsum(x * y, 1, 3, x)"), 10000, &ok);
+        const QString got = ok && r.size() == 2 ? (r.at(1).ok ? r.at(1).result : r.at(1).error) : QStringLiteral("timeout");
+        check("engine: fuzz case x = h + 1, then sum over x in the next document", got == "24", got, "24");
+
+        QStringList pool;
+        QList<QStringList> docs;
+        const QDir goldenDir(QStringLiteral(NUMI_KDE_TEST_FIXTURES "/golden"));
+        for (const QString &name : goldenDir.entryList({QStringLiteral("*.numi")}, QDir::Files, QDir::Name)) {
+            QFile f(goldenDir.filePath(name));
+            if (!f.open(QIODevice::ReadOnly | QIODevice::Text))
+                continue;
+            const QStringList lines = QString::fromUtf8(f.readAll()).split(QLatin1Char('\n'));
+            docs.append(lines);
+            for (const QString &l : lines)
+                if (!l.isEmpty() && !l.startsWith(QLatin1String("# decimals")))
+                    pool.append(l);
+        }
+        QRandomGenerator rng(20261223);
+        int evaluations = 0;
+        int answered = 0;
+        for (QStringList doc : std::as_const(docs)) {
+            for (int step = 0; step < 6; ++step) {
+                const double roll = rng.generateDouble();
+                const int k = rng.bounded(doc.size() + 1);
+                if (roll < 0.35)
+                    doc.insert(k, pool.at(rng.bounded(pool.size())));
+                else if (roll < 0.6 && !doc.isEmpty())
+                    doc.removeAt(qMin(k, doc.size() - 1));
+                else if (roll < 0.8 && !doc.isEmpty())
+                    doc[qMin(k, doc.size() - 1)] += QStringList{"1", " ", "0", "+1"}.at(rng.bounded(4));
+                else
+                    doc.append(pool.at(rng.bounded(pool.size())));
+                bool answeredOk = false;
+                evaluateAndWait(engine, ++gen, doc.join(QLatin1Char('\n')), 20000, &answeredOk);
+                ++evaluations;
+                answered += answeredOk ? 1 : 0;
+            }
+        }
+        check("engine: seeded random edits over the golden documents are all answered", answered == evaluations,
+              QStringLiteral("%1 of %2").arg(answered).arg(evaluations), "all");
+        check("engine: no engine restart during the random edits", engine.restartCount() == restartsBefore,
+              QString::number(engine.restartCount() - restartsBefore), "0");
+    }
+    {
+        // MathStructure::expand() ran after calculate(), outside libqalculate's
+        // time control: this line spent minutes there and only the 6 s watchdog
+        // stopped it (engine killed, line poisoned). It now stays below the watchdog.
+        engine.setWatchdogMs(6000);   // the production watchdog
+        const int restartsBefore = engine.restartCount();
+        QElapsedTimer t;
+        t.start();
+        const QList<LineResult> r = evaluateAndWait(engine, 500, QStringLiteral("(x+y)^60 / (x-y)^60 + 1\n2 + 2"), 20000, &ok);
+        const qint64 elapsed = t.elapsed();
+        check("engine: a slow expand() obeys the per-line time limit", ok && elapsed < 5500,
+              ok ? QStringLiteral("%1 ms").arg(elapsed) : QStringLiteral("timeout"), "< 5500 ms");
+        check("engine: the line after a slow expand() is calculated", ok && r.size() == 2 && r.at(1).result == "4",
+              ok && r.size() == 2 ? r.at(1).result : QStringLiteral("no result"), "4");
+        check("engine: no restart for a slow expand()", engine.restartCount() == restartsBefore,
+              QString::number(engine.restartCount() - restartsBefore), "0");
+        engine.setWatchdogMs(1500);
     }
 }
 
