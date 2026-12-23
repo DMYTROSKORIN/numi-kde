@@ -16,6 +16,10 @@
 #include <QTimer>
 #include <cstdio>
 
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
+
 #include <KDBusService>
 #include <KNotification>
 #include <KWindowSystem>
@@ -237,6 +241,29 @@ int main(int argc, char *argv[])
         documentModel.setKeepAbove(mainWindow->property("alwaysOnTop").toBool());
         if (!startHidden)
             showWindow(mainWindow, &documentModel);
+    }
+
+    // A hidden window keeps its scene graph (textures, glyph caches, render
+    // nodes) until it is shown again; the app spends most of its life hidden in
+    // the tray, so give that memory back. releaseResources() is carried out by
+    // the render loop, so the heap is trimmed a moment later.
+    QTimer trimTimer;
+    trimTimer.setSingleShot(true);
+    trimTimer.setInterval(1000);
+    QObject::connect(&trimTimer, &QTimer::timeout, []() {
+#ifdef __GLIBC__
+        malloc_trim(0);
+#endif
+    });
+    if (auto *quickWindow = qobject_cast<QQuickWindow *>(mainWindow)) {
+        QObject::connect(quickWindow, &QWindow::visibleChanged, &trimTimer, [quickWindow, &trimTimer](bool visible) {
+            if (visible) {
+                trimTimer.stop();
+                return;
+            }
+            quickWindow->releaseResources();
+            trimTimer.start();
+        });
     }
 
     // Second instance asked for the window unless it was an autostart (--hidden).

@@ -42,7 +42,7 @@ from a lock-free snapshot published after each evaluation.
 | engine exits / crashes | in-flight documents are reported (finished lines empty), engine respawned with backoff (150 ms … 5 s), document recomputed |
 | no finished line for 6 s (`watchdogMs`) | engine killed; the line in flight is reported as *Calculation took too long* and **poisoned**: its exact text is sent as `skip` on later evaluations until the user edits it; the rest of the document is computed by the fresh engine |
 | engine missing | every line reports *Calculation engine is not available*; nothing blocks |
-| synchronous helpers (completions, highlight) | 400 ms cap, empty result on timeout — the GUI never waits on libqalculate |
+| synchronous helpers (completions, highlight) | 400 ms cap, empty result on timeout — the GUI never waits on libqalculate; only awaited reply ids are buffered (cancel/configure acks and late replies are dropped) |
 
 Inside the engine libqalculate itself gets 3 s per line (`kLineTimeoutMs`); the GUI watchdog sits above that.
 
