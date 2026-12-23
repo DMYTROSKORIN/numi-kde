@@ -8,6 +8,7 @@
 #include <QSystemTrayIcon>
 #include <QMenu>
 #include <QAction>
+#include <QStyleHints>
 #include <QIcon>
 #include <QDebug>
 #include <QEvent>
@@ -119,7 +120,12 @@ static void toggleWindow(QWindow *win, DocumentModel *model)
 // colour scheme reaches us through the application palette.
 static QIcon trayIconForPalette()
 {
-    const bool lightScheme = QGuiApplication::palette().color(QPalette::Window).lightness() > 128;
+    // Qt 6.5+: the platform theme (plasma-integration) reports the scheme;
+    // the palette heuristic is only a fallback for themes that do not.
+    const Qt::ColorScheme scheme = QGuiApplication::styleHints()->colorScheme();
+    const bool lightScheme = scheme == Qt::ColorScheme::Unknown
+        ? QGuiApplication::palette().color(QPalette::Window).lightness() > 128
+        : scheme == Qt::ColorScheme::Light;
     return QIcon(lightScheme ? QStringLiteral(":/icons/numi-kde-tray-light.png")
                              : QStringLiteral(":/icons/numi-kde-tray.png"));
 }
@@ -280,6 +286,8 @@ int main(int argc, char *argv[])
     tray.setToolTip(QStringLiteral("Numi-KDE"));
     TrayThemeWatcher trayThemeWatcher(&tray);
     app.installEventFilter(&trayThemeWatcher);
+    QObject::connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, &tray,
+                     [&tray](Qt::ColorScheme) { tray.setIcon(trayIconForPalette()); });
 
     QMenu trayMenu;
     trayMenu.addAction(&showHideAction);
