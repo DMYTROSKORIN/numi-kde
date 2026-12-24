@@ -142,7 +142,7 @@ DocumentModel → EngineClient ── JSON lines ──▶ EngineServer → one-
 | `EditorPane.qml` | `TextEdit` + highlight overlay ListView, Tab completion popup, Esc handling; exposes `flickable` (real ScrollView Flickable) and `textEdit` |
 | `ResultsPane.qml` | Result column synced to the editor Flickable; click copies; tooltip with the error explanation |
 | `SettingsWindow.qml` / `SettingsPane.qml` | Native settings window: always on top, autostart, separator, Esc hides, auto-install updates, font/result width/decimals, default currency, `KeySequenceItem` hotkey, version link |
-| `HistoryPane.qml` / `HistoryNotice.qml` | History drawer (search, sections, pin/delete, keyboard, empty state, confirm + undo) and the inline "Undo"/"Go back" message |
+| `HistoryPane.qml` / `HistoryNotice.qml` | History drawer (search, sections, pin/delete, keyboard, empty state, confirm + undo) and the inline "Undo" message |
 
 No context properties: `main.cpp` hands `documentModel`, `shortcutManager`, `updateChecker` to `Main.qml` via
 `engine.setInitialProperties`; components receive them (and `appWindow` instead of `Window.window.*`) as
@@ -204,7 +204,7 @@ migrated once). `DocumentModel` tracks the open document's id:
   SIGTERM/SIGINT/SIGHUP (`UnixSignalWatcher` → `quit()`);
 - an edit updates the entry in place and moves it to the top; unchanged text never moves or duplicates it;
   a "new" document whose text already exists adopts that entry; emptying the editor ends the document;
-- `openDocument(id)` saves the open document first and emits `documentOpened(id, previousId)` (Go back);
+- `openDocument(id)` saves the open document first and emits `documentOpened(id, previousId)`;
   `newDocument()` (`Ctrl+N`) saves and starts an empty, unsaved document;
 - limit 100 unpinned (pinned and the open document are never evicted or cleared); delete/clear are undoable
   (`HistoryModel::undoRemoval`). The editor starts empty (see *Declined by the owner*).
