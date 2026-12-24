@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.94 - 2026-12-24
+
+### Changed
+
+- **No message after opening a document from History.** The *Opened “…” · Go back* bar that covered the top of the editor for a few seconds is gone. The document you left is still saved and is in History.
+
 ## 0.1.93 - 2026-12-23
 
 ### Fix

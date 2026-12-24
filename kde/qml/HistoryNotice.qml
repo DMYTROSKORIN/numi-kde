@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls as Controls
 import QtQuick.Layouts
 
-// Inline message with one action ("Undo", "Go back") that hides itself after
+// Inline message with one action ("Undo") that hides itself after
 // a few seconds — the Kirigami InlineMessage pattern, drawn with plain QQC2 so
 // it matches the window's own dark palette.
 Rectangle {

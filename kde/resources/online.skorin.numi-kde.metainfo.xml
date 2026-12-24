@@ -51,6 +51,11 @@
     <color type="primary" scheme_preference="dark">#22242a</color>
   </branding>
   <releases>
+    <release version="0.1.94" date="2026-12-24">
+      <description>
+        <p>Opening a document from History no longer shows a message over the editor.</p>
+      </description>
+    </release>
     <release version="0.1.93" date="2026-12-23">
       <description>
         <p>The History button shows its "↺" again, and a click outside the open History, or Ctrl+H, closes it.</p>

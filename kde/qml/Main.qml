@@ -481,28 +481,6 @@ Controls.ApplicationWindow {
         onActivated: root.toggleHistory()
     }
 
-    // "Opened document from … · Go back": switching documents is undoable.
-    HistoryNotice {
-        id: openedNotice
-        z: 50
-        anchors.top: parent.top
-        anchors.topMargin: 48
-        anchors.horizontalCenter: parent.horizontalCenter
-        width: Math.min(parent.width - 32, 420)
-    }
-
-    Connections {
-        target: root.documentModel
-        function onDocumentOpened(id, previousId) {
-            const model = root.documentModel
-            const h = model.history
-            const back = previousId
-            openedNotice.show(qsTr("Opened “%1” from %2").arg(h.titleOf(id)).arg(h.dateText(h.modifiedOf(id))),
-                              qsTr("Go back"),
-                              () => back !== "" ? model.openDocument(back) : model.newDocument())
-        }
-    }
-
     Controls.Drawer {
         id: historyDrawer
         objectName: "historyDrawer"
