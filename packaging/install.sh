@@ -18,14 +18,14 @@ Options:
   --help       Show this message
 
 Environment:
-  NUMI_KDE_VERSION  Install a specific version (e.g. v0.1.91; releases before
+  NUMI_KDE_VERSION  Install a specific version (e.g. v0.1.95; releases before
                     v0.1.86 are unsigned and rejected). Defaults to the latest release.
 
 Supported distributions:
   Fedora (dnf)
 
 For other distributions, build from source:
-  https://github.com/DMYTROSKORIN/numi-kde#build-from-source-arch-ubuntu-debian-and-others
+  https://github.com/DMYTROSKORIN/numi-kde#build-from-source
 EOF
 }
 

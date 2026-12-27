@@ -49,7 +49,7 @@ The installer downloads the `.rpm` from GitHub Releases, verifies `SHA256SUMS` a
 
 **Install a specific version** (0.1.86 or newer — earlier releases are unsigned):
 ```sh
-curl -fsSL https://raw.githubusercontent.com/DMYTROSKORIN/numi-kde/main/packaging/install.sh | NUMI_KDE_VERSION=v0.1.91 bash
+curl -fsSL https://raw.githubusercontent.com/DMYTROSKORIN/numi-kde/main/packaging/install.sh | NUMI_KDE_VERSION=v0.1.95 bash
 ```
 
 **Dry run (no changes made):**
@@ -57,7 +57,7 @@ curl -fsSL https://raw.githubusercontent.com/DMYTROSKORIN/numi-kde/main/packagin
 curl -fsSL https://raw.githubusercontent.com/DMYTROSKORIN/numi-kde/main/packaging/install.sh | bash -s -- --dry-run
 ```
 
-**Uninstall** (add `--purge` to also remove settings, history, the autostart entry and the imported key):
+**Uninstall** (add `--purge` to also remove settings, history, cache, the autostart entry, the app's KWin rules, its global shortcut entry and the imported key):
 ```sh
 curl -fsSL https://raw.githubusercontent.com/DMYTROSKORIN/numi-kde/main/packaging/uninstall.sh | bash
 ```
@@ -150,8 +150,8 @@ sudo dnf install -y kde/build-release/numi-kde-*.rpm
 | **Numbers** | Grouped digits, configurable decimals (0–10), half-away-from-zero rounding, scientific notation for very large and very small values, complex results like `sqrt(-1)` → `i` |
 | **Autocomplete** | Tab offers your variables, keywords, units, currencies and functions with descriptions |
 | **Explained errors** | Hover a red *Error* to see why: division by zero, below absolute zero, vectors, timeouts, libqalculate's own message |
-| **Inline help** | Type `/help` or press `?` — rendered inside the editor with full syntax highlighting |
-| **History** | Every document is saved on its own while you type (and on hide, quit or `SIGTERM`); one entry per document with its first line, line count, total and date; search, pin, delete one, clear with undo; opening an old document saves the current one first and can be undone. Stored in `~/.local/share/numi-kde/history.json` |
+| **Inline help** | Type `/help` or click the `?` button — rendered inside the editor with full syntax highlighting |
+| **History** | Every document is saved on its own while you type (and on hide, quit or `SIGTERM`); one entry per document with its first line, line count, total and date; search, pin, delete one, clear with undo; opening an old document saves the current one first (it stays in History). Stored in `~/.local/share/numi-kde/history.json` |
 | **KDE integration** | Tray icon (light and dark schemes) · global shortcut · single instance · launch at login · keep above · remembers its position on Wayland and X11 · KDE notifications |
 | **Robust engine** | Calculations run in a separate process that is restarted automatically if a formula crashes or stalls it — the app never freezes |
 
@@ -198,7 +198,7 @@ I use KDE on Linux daily and missed having a Numi-style calculator — the kind 
 | **UI** | Qt 6 · QML · KDE Frameworks 6 |
 | **Engine** | libqalculate in a separate, self-healing `numi-kde-engine` process |
 | **Packaging** | GPG-signed `.rpm` for Fedora via GitHub Actions; in-app updates verify the signature |
-| **Quality** | Nine test suites incl. golden documents, engine stall/crash recovery, KWin script contract, ThreadSanitizer job, RPM contents check |
+| **Quality** | 17 ctest tests incl. golden documents (also in de/es/ru locales), History, engine stall/crash recovery, KWin script contract, qmllint, ThreadSanitizer job, RPM contents check |
 | **Docs** | [Architecture](docs/architecture.md) · [Release process](docs/release.md) · [Changelog](CHANGELOG.md) |
 
 ---

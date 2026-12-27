@@ -62,9 +62,9 @@ kde/
   src/qalcbridge.*       libqalculate bridge (engine only); syntaxhighlighter.* (engine only)
   src/engineprotocol.*   JSON-lines wire format; lineresult.h shared result struct
   qml/                   QML frontend
-  tests/qalc_test.cpp    All C++ suites (one binary, suite name as argv[1])
-  tests/fixtures/        rates.json (offline exchange rates), golden/*.numi + *.expected
-  tests/shell/           test-install-helper.sh (polkit helper with stubbed curl/rpm/rpmkeys/dnf)
+  tests/qalc_test.cpp    C++ suites (one binary, suite name as argv[1]); history_test.cpp is the history suite
+  tests/fixtures/        rates.json (offline exchange rates), golden/*.numi + *.expected, golden-locale/<xx_YY>/
+  tests/shell/           test-install-helper.sh (polkit helper with stubbed curl/rpm/rpmkeys/dnf), test-check-semgrep.sh, test-uninstall-purge.sh
   tests/tsan.supp        ThreadSanitizer suppressions (libqalculate/GMP/Qt internals)
   resources/             online.skorin.numi-kde.desktop / .metainfo.xml, numi-kde.notifyrc, polkit policy,
                          numi-kde-install-update.sh (helper), kwin-script/ (window position memory),
@@ -204,7 +204,7 @@ migrated once). `DocumentModel` tracks the open document's id:
   SIGTERM/SIGINT/SIGHUP (`UnixSignalWatcher` → `quit()`);
 - an edit updates the entry in place and moves it to the top; unchanged text never moves or duplicates it;
   a "new" document whose text already exists adopts that entry; emptying the editor ends the document;
-- `openDocument(id)` saves the open document first and emits `documentOpened(id, previousId)`;
+- `openDocument(id)` saves the open document first and emits `documentOpened(id, previousId)` (nothing in QML uses it since the *Go back* bar was removed in 0.1.94);
   `newDocument()` (`Ctrl+N`) saves and starts an empty, unsaved document;
 - limit 100 unpinned (pinned and the open document are never evicted or cleared); delete/clear are undoable
   (`HistoryModel::undoRemoval`). The editor starts empty (see *Declined by the owner*).
@@ -314,9 +314,9 @@ Runs **after** the PR is merged into `main`.
 | `editor` | QML key handlers (Tab completion, Esc) in a QQuickView with a mock model; `Main.qml` loaded with initial properties, accessible names of the window buttons, editor and results; rendered offscreen: History `↺` glyph painted, drawer opens/closes by button, outside click, Esc, `Ctrl+H`, no edge swipe (`NUMI_KDE_TEST_SCREENSHOTS=<dir>` saves the frames) | `tests/qalc_test.cpp` |
 | `qmllint` | `qmllint --max-warnings 0` over `kde/qml/*.qml` (skipped when qmllint is not installed) | `kde/CMakeLists.txt` |
 | `kwinrules` | KConfig rule writing in KWin 6 format, legacy cleanup; `WindowMemory` storage | `tests/qalc_test.cpp` |
-| `kwinscript` | KWin script in QJSEngine with mocked `workspace`/`callDBus`; D-Bus service/path/interface contract incl. live round trip (needs a session bus) | `tests/qalc_test.cpp` |
+| `kwinscript` | KWin script in QJSEngine with mocked `workspace`/`callDBus`; position hold after restore (re-apply, release on user move, give-up limit); D-Bus service/path/interface contract incl. live round trip (needs a session bus) | `tests/qalc_test.cpp` |
 | `stress` | in-process QalcBridge: cancel skips remaining lines; snapshot completions + cancel hammered while evaluating; run under TSAN in CI. Leaks its engine and exits via `_Exit` on purpose | `tests/qalc_test.cpp` |
-| `history` | HistoryModel store (in place, dedupe, pin, undo, limit, search, migration, two writers), DocumentModel autosave / open-saves-first / Go back, SIGTERM watcher, HistoryPane.qml keyboard | `tests/history_test.cpp` |
+| `history` | HistoryModel store (in place, dedupe, pin, undo, limit, search, migration, two writers), DocumentModel autosave / open-saves-first / previous-document id (no UI since 0.1.94), SIGTERM watcher, HistoryPane.qml keyboard | `tests/history_test.cpp` |
 | `engine` | real `numi-kde-engine`: round trip, sync helpers, stall → watchdog → poison → restart → skip → poison lifted on edit, forced crash, rapid supersedes | `tests/qalc_test.cpp` |
 | shell | polkit helper with stubbed curl/rpm/rpmkeys/dnf: paths, bad versions, downgrades, missing assets, checksum mismatch, foreign package, unsigned, foreign key never reach dnf | `tests/shell/test-install-helper.sh` |
 | packaging | RPM must contain every runtime file (both binaries, key, KWin script, icons…) and dependency; no Qt private API, `%{?dist}`, `%license`, no system dirs, hardened binaries | `scripts/check-rpm-contents.sh` |

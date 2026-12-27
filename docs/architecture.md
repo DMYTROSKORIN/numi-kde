@@ -1,6 +1,6 @@
 # Architecture
 
-Last updated: 2026-12-03 (v0.1.91).
+Last updated: 2026-12-27 (v0.1.95).
 
 ## Product Shape
 
@@ -169,7 +169,9 @@ group for the footer label (`Total: EUR 136`, `Total: 5.3 km`).
 - **Window position on Wayland**: KWin never persists `positionrule=4` for Wayland windows, so the package
   ships a KWin script (`numi-kde-window-memory`, enabled by default). It reports geometry over D-Bus
   (`online.skorin.numi_kde.WindowMemory` at `/WindowMemory`, `kde/src/windowmemory.*`) when a window is moved
-  or hidden and restores it on `workspace.windowAdded`; positions live in `QSettings [WindowMemory]`.
+  or hidden and restores it on `workspace.windowAdded`. The restored position is held for 1.5 s (at most 8
+  corrections; the user's own move ends the hold), because KWin 6.8 re-applies its own placement right after
+  the restore. Positions live in `QSettings [WindowMemory]`.
   D-Bus interface names cannot contain `-`, hence `numi_kde`.
 - **Notifications**: `KNotification` events `updateInstalled`, `updated`, `updateFailed` from
   `kde/resources/numi-kde.notifyrc`.
@@ -205,6 +207,6 @@ Behaviour is covered by tests before it is considered stable; `CLAUDE.md` lists 
 - Keep libqalculate out of the GUI process and on a single thread inside the engine.
 - Keep the repository scoped to the native KDE application.
 - Keep QML small and focused on layout/interaction.
-- Every control has an `Accessible.name`; glyph buttons (`– □ × ⚙ ?`) also get a tooltip.
+- Every control has an `Accessible.name`; glyph buttons (`↺ ⚙ ? – □ ×`) also get a tooltip.
 - Prefer KDE-native integration points over ad hoc platform hacks.
 - On Wayland, compositor-owned behaviour must go through supported KDE/KWin mechanisms.
