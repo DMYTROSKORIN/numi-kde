@@ -15,6 +15,9 @@ Do not add `Co-Authored-By` lines for AI systems or individual models. Multiple 
 tools may help develop the project, but GitHub contributors must reflect the
 repository owner only.
 
+Merge commits that GitHub makes for a pull request (`gh pr merge --merge`) carry the owner's GitHub noreply
+address as author and `GitHub <noreply@github.com>` as committer; that is expected.
+
 Before committing, verify:
 
 ```sh
@@ -48,8 +51,9 @@ dbus-run-session -- ctest --test-dir kde/build --output-on-failure --timeout 300
 ```
 
 Targets: `qalc-math`, `documentmodel`, `editor-keyhandlers`, `kwinrules`, `kwinscript-dbus`, `kde-integration`
-(global shortcut policy, settings accessibility), `golden`, `engine-stress`, `engine-process`, `install-helper`,
-`semgrep-wrapper`, `uninstall-purge`. Golden documents: `./kde/build/numi-kde-tests golden --record`
+(global shortcut policy, settings accessibility), `golden`, `golden-de_DE`, `golden-es_ES`, `golden-ru_RU` (skipped when the locale is
+not installed), `engine-stress`, `engine-process`, `history`, `install-helper`, `semgrep-wrapper`, `uninstall-purge`,
+`qmllint` (registered only when qmllint is found). Golden documents: `./kde/build/numi-kde-tests golden --record`
 regenerates `kde/tests/fixtures/golden/*.expected` after an intended output change — review the diff.
 Exchange rates in tests come from `kde/tests/fixtures/rates.json`, never from the network.
 

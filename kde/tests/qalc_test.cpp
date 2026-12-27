@@ -2388,6 +2388,8 @@ static void runKWinScriptSuite() {
             var handlers = [];
             return {
                 connect: function (f) { handlers.push(f); },
+                disconnect: function (f) { var i = handlers.indexOf(f); if (i >= 0) handlers.splice(i, 1); },
+                count: function () { return handlers.length; },
                 emit: function () { for (var i = 0; i < handlers.length; i++) handlers[i].apply(null, arguments); }
             };
         }
@@ -2410,6 +2412,8 @@ static void runKWinScriptSuite() {
                 move: false, resize: false,
                 frameGeometry: { x: x, y: y, width: w, height: h },
                 interactiveMoveResizeFinished: __signal(),
+                interactiveMoveResizeStarted: __signal(),
+                frameGeometryChanged: __signal(),
                 closed: __signal()
             };
         }
@@ -2446,6 +2450,25 @@ static void runKWinScriptSuite() {
     eval(QStringLiteral("__savedReply = '100,120'; var w2 = __add(__makeWindow('online.skorin.numi-kde', 'Numi-KDE', 873, 436, 813, 523));"));
     const QString g2 = eval(QStringLiteral("[w2.frameGeometry.x, w2.frameGeometry.y, w2.frameGeometry.width, w2.frameGeometry.height].join(',')")).toString();
     check("kwinscript: saved position is applied on windowAdded, size kept", g2 == QStringLiteral("100,120,813,523"), g2, "100,120,813,523");
+
+    // 3a. KWin puts the window back to its own placement right after the restore
+    //     (KWin 6.8): the saved position is applied again.
+    eval(QStringLiteral("w2.frameGeometry = { x: 873, y: 436, width: 813, height: 523 }; w2.frameGeometryChanged.emit();"));
+    const QString g2a = eval(QStringLiteral("w2.frameGeometry.x + ',' + w2.frameGeometry.y")).toString();
+    check("kwinscript: a placement that undoes the restore is corrected", g2a == QStringLiteral("100,120"), g2a, "100,120");
+
+    // 3b. The user's own move ends the hold: the window stays where it is dragged.
+    eval(QStringLiteral("w2.interactiveMoveResizeStarted.emit(); w2.frameGeometry = { x: 500, y: 400, width: 813, height: 523 }; w2.frameGeometryChanged.emit();"));
+    const QString g2b = eval(QStringLiteral("w2.frameGeometry.x + ',' + w2.frameGeometry.y")).toString();
+    check("kwinscript: a user move is never pulled back", g2b == QStringLiteral("500,400"), g2b, "500,400");
+    check("kwinscript: the hold releases its geometry handler", eval(QStringLiteral("w2.frameGeometryChanged.count()")).toInt() == 0,
+          eval(QStringLiteral("w2.frameGeometryChanged.count()")).toString(), "0");
+
+    // 3c. The hold cannot fight forever: it gives up after a few corrections.
+    eval(QStringLiteral("__savedReply = '100,120'; var w2c = __add(__makeWindow('online.skorin.numi-kde', 'Numi-KDE', 873, 436, 813, 523));"
+                        "for (var i = 0; i < 20; i++) { w2c.frameGeometry = { x: 873, y: 436, width: 813, height: 523 }; w2c.frameGeometryChanged.emit(); }"));
+    const QString g2c = eval(QStringLiteral("w2c.frameGeometry.x + ',' + w2c.frameGeometry.y")).toString();
+    check("kwinscript: the hold gives up after a few corrections", g2c == QStringLiteral("873,436"), g2c, "873,436");
 
     // 4. Off-screen positions are rejected (monitor removed, resolution changed).
     eval(QStringLiteral("__savedReply = '5000,5000'; var w3 = __add(__makeWindow('online.skorin.numi-kde', 'Numi-KDE', 873, 436, 813, 523));"));
