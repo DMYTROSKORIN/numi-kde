@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.95 - 2026-12-27
+
+### Fix
+
+- **The window opens where you left it again.** With KWin 6.8 the window came up in the middle of the screen every time and its place was forgotten: KWin moved it back to its own placement a moment after Numi-KDE had restored the saved position, and that central position was then saved as yours. The saved position is now held for the first moments after the window appears. Move the window once more after the update; from then on it stays.
+
 ## 0.1.94 - 2026-12-24
 
 ### Changed

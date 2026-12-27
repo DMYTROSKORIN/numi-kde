@@ -216,7 +216,7 @@ migrated once). `DocumentModel` tracks the open document's id:
 | App id | `online.skorin.numi-kde` (desktop, AppStream, icons, Wayland app_id); `applicationName` stays `numi-kde` for QSettings/KGlobalAccel/cache paths |
 | Keep-above X11 | `KX11Extras::setState(NET::KeepAbove \| NET::SkipTaskbar \| NET::SkipPager)` |
 | Keep-above Wayland | Two KWin rules (main / settings window, exact `app_id` + title) via `KWinRuleManager` + `org.kde.KWin reconfigure`. Never rewrite `kwinrulesrc` by hand |
-| Window position Wayland | KWin never persists `positionrule=4` for Wayland windows. KWin script `numi-kde-window-memory` (shipped, enabled by default) → D-Bus `WindowMemory` → `QSettings [WindowMemory]`; restored on `workspace.windowAdded`. D-Bus interface names cannot contain `-` |
+| Window position Wayland | KWin never persists `positionrule=4` for Wayland windows. KWin script `numi-kde-window-memory` (shipped, enabled by default) → D-Bus `WindowMemory` → `QSettings [WindowMemory]`; restored on `workspace.windowAdded` and held for 1.5 s (KWin 6.8 re-applies its own placement right after the restore). D-Bus interface names cannot contain `-` |
 | Single instance | `KDBusService(Unique)`, service `online.skorin.numi-kde`; second launch → `activateRequested` → show |
 | Window activation | `KWindowSystem::activateWindow` (honours xdg-activation tokens from kglobalacceld) |
 | Notifications | `KNotification` events `updateInstalled`, `updated`, `updateFailed` (`resources/numi-kde.notifyrc`) |
