@@ -51,6 +51,11 @@
     <color type="primary" scheme_preference="dark">#22242a</color>
   </branding>
   <releases>
+    <release version="0.1.96" date="2026-12-28">
+      <description>
+        <p>The window position fix works right after an update, without logging out.</p>
+      </description>
+    </release>
     <release version="0.1.95" date="2026-12-27">
       <description>
         <p>The window opens where you left it again on KWin 6.8.</p>

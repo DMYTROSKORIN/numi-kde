@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.96 - 2026-12-28
+
+### Fix
+
+- **The window position fix of 0.1.95 works right after the update.** KWin went on using the old window script it had read when the session began, so the window still opened in the middle of the screen until you logged out and in. The first start of a new version now makes KWin read the installed script again.
+
 ## 0.1.95 - 2026-12-27
 
 ### Fix

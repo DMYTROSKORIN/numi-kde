@@ -1,6 +1,6 @@
 # Architecture
 
-Last updated: 2026-12-27 (v0.1.95).
+Last updated: 2026-12-28 (v0.1.96).
 
 ## Product Shape
 
@@ -171,7 +171,7 @@ group for the footer label (`Total: EUR 136`, `Total: 5.3 km`).
   (`online.skorin.numi_kde.WindowMemory` at `/WindowMemory`, `kde/src/windowmemory.*`) when a window is moved
   or hidden and restores it on `workspace.windowAdded`. The restored position is held for 1.5 s (at most 8
   corrections; the user's own move ends the hold), because KWin 6.8 re-applies its own placement right after
-  the restore. Positions live in `QSettings [WindowMemory]`.
+  the restore. Positions live in `QSettings [WindowMemory]`. KWin keeps the script it read when the session began, so the first start of a new app version unloads and loads the installed script again (`QSettings [KWinScript] loadedForVersion`).
   D-Bus interface names cannot contain `-`, hence `numi_kde`.
 - **Notifications**: `KNotification` events `updateInstalled`, `updated`, `updateFailed` from
   `kde/resources/numi-kde.notifyrc`.
